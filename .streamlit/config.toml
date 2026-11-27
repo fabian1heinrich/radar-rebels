@@ -1,0 +1,22 @@
+[server]
+headless = true
+enableStaticServing = true
+
+[browser]
+serverAddress = "localhost"
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorLinks = false
+
+[theme]
+base = "light"
+primaryColor = "#176354"
+backgroundColor = "#f5f6f1"
+secondaryBackgroundColor = "#e9eee7"
+textColor = "#182c26"
+borderColor = "#d4dcd3"
+baseRadius = "0.65rem"
+buttonRadius = "0.55rem"
+font = "sans-serif"

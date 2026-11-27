@@ -1,0 +1,6 @@
+# Germany atlas sources
+
+The app includes the finished map as a local vector asset. It uses an equidistant cylindrical projection with a north-up orientation. The scale bar represents approximately 100 km at its latitude. The station positions come from the synthetic catalog in the application.
+
+- National outlines, German state boundaries and rivers are clipped and simplified from the Natural Earth 1∶50m countries, 1∶10m admin-1 boundary lines and 1∶10m river centerlines in release 5.1.2. Natural Earth places its data in the public domain. [Vector source](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson) · [Terms of use](https://www.naturalearthdata.com/about/terms-of-use/)
+- The terrain and bathymetric contours are derived from the N60E000 and N60E015 ice-surface elevation tiles of the NOAA National Centers for Environmental Information *ETOPO 2022 15 Arc-Second Global Relief Model*. The elevation field was resampled and smoothed to suit the size of the display. The dataset was accessed on 27 November 2026 and has a CC0-1.0 license. [Dataset and citation](https://doi.org/10.25921/fd45-gt74) · [Metadata](https://www.ncei.noaa.gov/metadata/geoportal/rest/metadata/item/gov.noaa.ngdc.mgg.dem%3Aetopo_2022/html)
