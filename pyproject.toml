@@ -1,0 +1,23 @@
+[project]
+name = "radar-rebels"
+version = "0.1.0"
+description = "An interactive signal explorer built with Streamlit and NumPy."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.5.5",
+    "streamlit>=1.67.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+extend-select = ["I"]
