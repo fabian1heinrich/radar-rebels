@@ -48,7 +48,8 @@ def _query_editor(area, complete, selected, result_key):
                 )
                 if mode == "Replace list" or updated != current:
                     state[result_key] = updated
-                st.success(f"SQL matched {len(found)} distinct emitter IDs.")
+                noun = "emitter ID" if len(found) == 1 else "emitter IDs"
+                st.success(f"SQL matched {len(found)} distinct {noun}.")
         if result_key in state:
             st.button(
                 "Restore EOB list",
@@ -94,7 +95,7 @@ def atlas_view() -> None:
         list(names),
         selection_mode="multi",
         default=list(names),
-        format_func=names.__getitem__,
+        format_func=lambda code: f"{code} · {names[code]}",
         key=f"atlas_lists_{area}",
         persist_state="session",
         on_change=st.session_state.pop,
@@ -132,9 +133,10 @@ def atlas_view() -> None:
         else:
             st.html(figure(area, areas[area], emitters, active))
     with inventory, st.container(key="card_emitter_register"):
-        panel_title("Queried emitters", f"{len(emitters)} records")
+        noun = "record" if len(emitters) == 1 else "records"
+        panel_title("Queried emitters", f"{len(emitters)} {noun}")
         if manual:
-            st.caption("Custom SQL result · memberships across this exercise")
+            st.caption("Manual selection · memberships across this exercise")
         if emitters.empty:
             st.info("No emitters matched. Select an EOB or run another query.")
         else:
