@@ -1,6 +1,6 @@
 # Run radar-rebels offline
 
-In this electronic warfare classroom exercise, participants review citations in sample records and download a debrief to read on a desktop.
+The offline workspace builds a portable SQLite reference library from public historical records on surface-to-air systems. Its catalogue, source annotations and name index are bundled with the app.
 
 The GitHub Actions workflow **radar-rebels** builds a Linux amd64 image on pull requests and pushes to `main`. On a connected build host it downloads the pinned base images and installs the project’s locked Python dependencies. It runs the test suite and starts the final image with networking disabled.
 
@@ -21,6 +21,6 @@ docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
 
 For Kubernetes, import the image into your internal registry or preload it into each eligible node’s container runtime. Use the exact image tag and `imagePullPolicy: IfNotPresent` for an internal registry, or `Never` for preloaded images. For the CI image, schedule the pod on Linux amd64 nodes. The Streamlit server listens on port `8501` and serves liveness and readiness checks over HTTP at `/_stcore/health`. Set `STREAMLIT_BROWSER_SERVER_ADDRESS` to the internal hostname users visit. Route WebSocket traffic to the same pod for the duration of a session.
 
-The image runs as UID and GID `10001`. A read-only root filesystem needs a writable `emptyDir` at `/tmp`. The classroom records, map, browser assets, and Python runtime ship inside the image.
+The image runs as UID and GID `10001`. A read-only root filesystem needs a writable `emptyDir` at `/tmp`. The historical system records, map, browser assets, and Python runtime ship inside the image.
 
 To build from the checkout on a connected machine for its native architecture, run `docker build --target runtime -t radar-rebels:local .`. Use `radar-rebels:local` as the tag when launching that image.

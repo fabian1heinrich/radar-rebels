@@ -1,6 +1,9 @@
+import sqlite3
+from contextlib import closing
+
 from streamlit.testing.v1 import AppTest
 
-from radar_rebels import app, exercise
+from radar_rebels import app
 
 
 def workspace():
@@ -9,56 +12,60 @@ def workspace():
     return page
 
 
-def main_button(page, label):
-    return next(button for button in page.main.button if button.label == label)
+def click(page, label):
+    next(button for button in page.main.button if button.label == label).click().run()
+    assert not page.exception
 
 
-def test_complete_classroom_workflow_uses_sidebar_and_invalidates_stale_results():
+def test_build_and_search_verified_reference_library():
     page = workspace()
     assert [b.label for b in page.sidebar.button] == [
-        "Exercise EOBs",
-        "Catalogue query",
-        "Review jobs",
-        "Debrief",
+        "Library scope",
+        "Source catalogue",
+        "Prepare records",
+        "Built library",
     ]
-    assert not any(b.key.startswith("nav_") for b in page.main.button)
-    assert page.sidebar.button(key="nav_catalogue").disabled
-    page.button(key="query_catalogue").click().run()
-    assert not page.exception
-    assert len(page.main.dataframe[0].value) == 7
-    page.sidebar.button(key="nav_jobs").click().run()
-    for job in ["median", "echo"]:
+    assert page.sidebar.button(key="nav_library").disabled
+    click(page, "Query public catalogue")
+    assert page.main.dataframe[0].value.Designation.tolist() == [
+        "SA-6",
+        "SA-8",
+        "SA-12",
+    ]
+    click(page, "Choose library jobs")
+    for job in ("echo", "summary"):
         page.checkbox(key=f"job_{job}").check().run()
-    main_button(page, "Run selected jobs").click().run()
-    assert not page.exception
-    assert len(exercise.overlap_pairs(page.session_state["prepared"])) == 3
-    assert page.session_state["prepared"].review_note.str.len().gt(0).all()
-    main_button(page, "Open debrief").click().run()
-    assert not page.exception
+    click(page, "Run library jobs")
+    click(page, "Build SQLite library")
     assert len(page.get("download_button")) == 1
-
+    blob, metadata = page.session_state["artifact"]
+    assert blob.startswith(b"SQLite format 3\x00") and metadata["system_count"] == 3
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(blob)
+        assert db.execute("SELECT COUNT(*) FROM systems").fetchone() == (3,)
+    page.text_input(key="inventory_search").set_value("oSa").run()
+    assert page.main.dataframe[0].value.Designation.tolist() == ["SA-8"]
+    page.text_input(key="inventory_search").set_value("S 300 V").run()
+    assert page.main.dataframe[0].value.Designation.tolist() == ["SA-12"]
+    page.text_input(key="inventory_search").set_value("no-such-system").run()
+    assert any("No system" in msg.value for msg in page.info)
     page.sidebar.button(key="nav_jobs").click().run()
-    page.checkbox(key="job_flag").uncheck().run()
-    assert page.sidebar.button(key="nav_debrief").disabled
-    assert "prepared" not in page.session_state
-    page.sidebar.button(key="nav_eobs").click().run()
-    page.checkbox(key="pack_RHINE").uncheck().run()
-    assert page.sidebar.button(key="nav_jobs").disabled
-    assert "source_cards" not in page.session_state
-    page.button(key="query_catalogue").click().run()
-    assert len(page.main.dataframe[0].value) == 4
+    page.checkbox(key="job_echo").uncheck().run()
+    assert page.sidebar.button(key="nav_library").disabled
+    assert "artifact" not in page.session_state
 
 
-def test_empty_selection_and_empty_jobs():
+def test_source_only_build_and_scope_change():
     page = workspace()
     for pack in ["NORTH", "RHINE"]:
         page.checkbox(key=f"pack_{pack}").uncheck().run()
     assert page.button(key="query_catalogue").disabled
-    page.checkbox(key="pack_ELBE").check().run()
-    page.button(key="query_catalogue").click().run()
-    main_button(page, "Choose review jobs").click().run()
-    for job in ["index", "flag"]:
-        page.checkbox(key=f"job_{job}").uncheck().run()
-    assert main_button(page, "Run selected jobs").disabled
-    assert page.sidebar.button(key="nav_debrief").disabled
-    assert not page.exception
+    page.checkbox(key="pack_NORTH").check().run()
+    click(page, "Query public catalogue")
+    click(page, "Build from source")
+    assert not page.session_state["jobs"]
+    assert page.session_state["artifact"][1]["system_count"] == 2
+    page.sidebar.button(key="nav_scope").click().run()
+    page.checkbox(key="pack_ALPINE").check().run()
+    assert "artifact" not in page.session_state
+    assert page.sidebar.button(key="nav_catalogue").disabled

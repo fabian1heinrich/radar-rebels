@@ -1,1 +1,1 @@
-"""radar-rebels electronic warfare classroom."""
+"""radar-rebels public electronic warfare reference library."""

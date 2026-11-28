@@ -1,32 +1,31 @@
-"""radar-rebels, an offline electronic warfare classroom."""
+"""Build and inspect a public electronic warfare reference library."""
 
 import hashlib
+import sqlite3
+from contextlib import closing
 
+import pandas as pd
 import streamlit as st
 
-from radar_rebels import exercise
+from radar_rebels import library
 from radar_rebels.presentation import (
     ROOT,
+    alias_chart,
+    bibliography,
     briefing_notes,
-    card_table,
-    citation_chart,
     exercise_map,
     metrics,
     page_heading,
     panel_title,
+    reference_table,
+    spectrum_vocabulary,
 )
 
 NAVIGATION = {
-    "eobs": ("Exercise EOBs", "map"),
-    "catalogue": ("Catalogue query", "database"),
-    "jobs": ("Review jobs", "tune"),
-    "debrief": ("Debrief", "inventory_2"),
-}
-JOB_HINTS = {
-    "index": "Narrow draft ranges to indexed pages.",
-    "flag": "Mark cards citing the same passage.",
-    "median": "Take the median of three clarity scores.",
-    "echo": "Draft an editorial note using local rules.",
+    "scope": ("Library scope", "map"),
+    "catalogue": ("Source catalogue", "database"),
+    "jobs": ("Prepare records", "tune"),
+    "library": ("Built library", "library_books"),
 }
 
 
@@ -36,50 +35,63 @@ def go(view: str) -> None:
 
 def select_pack() -> None:
     state = st.session_state
-    state.packs = tuple(p for p in exercise.PACKS if state[f"pack_{p}"])
-    state.pop("source_cards", None)
-    state.pop("prepared", None)
+    state.packs = tuple(p for p in library.PACKS if state[f"pack_{p}"])
+    for key in ("records", "prepared", "artifact"):
+        state.pop(key, None)
 
 
 def select_job() -> None:
     state = st.session_state
-    state.jobs = tuple(j for j in exercise.JOBS if state[f"job_{j}"])
+    state.jobs = tuple(j for j in library.JOBS if state[f"job_{j}"])
     state.pop("prepared", None)
+    state.pop("artifact", None)
 
 
 def query_catalogue() -> None:
     state = st.session_state
-    state.source_cards = exercise.query(state.packs)
+    state.records = library.query(state.packs)
     state.pop("prepared", None)
+    state.pop("artifact", None)
     go("catalogue")
 
 
-def run_jobs() -> None:
+def prepare_records() -> None:
     state = st.session_state
-    state.prepared = exercise.prepare(state.source_cards, state.jobs)
+    state.prepared = library.prepare(state.records, state.jobs)
+    state.pop("artifact", None)
+
+
+def build_library(*, from_source: bool = False) -> None:
+    state = st.session_state
+    jobs = () if from_source else state.jobs
+    prepared = library.prepare(state.records, jobs) if from_source else state.prepared
+    blob = library.export_library(state.packs, jobs, prepared)
+    metadata = library.verify_library(blob, state.packs, jobs)
+    state.jobs = jobs
+    state.prepared = prepared
+    state.artifact = (blob, metadata)
+    go("library")
 
 
 def sidebar() -> None:
     state = st.session_state
     requirements = {
-        "eobs": "",
+        "scope": "",
         "catalogue": ""
-        if "source_cards" in state
-        else "Query an exercise EOB to open the catalogue.",
-        "jobs": ""
-        if "source_cards" in state
-        else "Query an exercise EOB to choose jobs.",
-        "debrief": ""
-        if "prepared" in state
-        else "Run the selected jobs to open the debrief.",
+        if "records" in state
+        else "Select an EOB and query the public catalogue.",
+        "jobs": "" if "records" in state else "Query the catalogue to prepare records.",
+        "library": ""
+        if "artifact" in state
+        else "Build the library to inspect and download it.",
     }
     with st.sidebar:
         st.html(
             '<div class="brand"><img src="app/static/mark.svg" width="42" height="42" alt="">'
-            "<div><strong>radar-rebels</strong><span>Training workspace</span></div></div>"
+            "<div><strong>radar-rebels</strong><span>EW reference libraries</span></div></div>"
         )
         with st.container(key="workflow_navigation", gap="xxsmall"):
-            st.html('<p class="rail-label">Workflow</p>')
+            st.html('<p class="rail-label">Library workflow</p>')
             for view, (name, icon) in NAVIGATION.items():
                 st.button(
                     name,
@@ -94,55 +106,51 @@ def sidebar() -> None:
                 )
         with st.container(key="rail_source"):
             st.html(
-                '<div class="rail-library"><span class="rail-label">Local catalogue</span>'
-                f"<strong>{exercise.HANDBOOK}</strong><code>{exercise.CATALOGUE_VERSION}</code></div>"
+                '<div class="rail-library"><span class="rail-label">Local collection</span>'
+                f"<strong>Surface-to-air systems</strong><code>{library.SOURCE_EDITION}</code></div>"
             )
 
 
-def eob_view() -> None:
+def scope_view() -> None:
     state = st.session_state
     page_heading(
-        "Electronic warfare lab",
-        "Select electronic orders of battle (EOBs) for a fictional classroom review.",
+        "EW reference library",
+        "Aircraft use mission data files to interpret the signals their sensors receive. "
+        "Build a desktop reference library for the 2K12 Kub, 9K33 Osa and S-300V surface-to-air systems.",
     )
-    memberships = [card for pack in state.packs for card in exercise.PACK_CARDS[pack]]
-    unique_cards = set(memberships)
-    shared = sorted(card for card in unique_cards if memberships.count(card) > 1)
+    members = {item for pack in state.packs for item in library.PACK_SYSTEMS[pack]}
+    selected_ids = sorted(members, key=lambda code: int(code.split("-")[1]))
     metrics(
         [
             (
-                "Selected EOBs",
+                "Exercise EOBs",
                 str(len(state.packs)),
-                f"of {len(exercise.PACKS)} regional packs",
+                f"of {len(library.PACKS)} selected",
             ),
-            ("Distinct cards", str(len(unique_cards)), "in the query"),
             (
-                "Shared cards",
-                str(len(shared)),
-                "in multiple selected packs",
+                "Systems in scope",
+                str(len(members)),
+                " / ".join(selected_ids) or "empty selection",
             ),
+            ("Library format", "SQLite", "portable desktop edition"),
         ]
     )
-    left, right = st.columns([1.55, 1], gap="medium")
+    left, right = st.columns([1.5, 1], gap="medium")
     with left:
         exercise_map(state.packs)
     with right, st.container(key="card_packs", gap="small"):
-        panel_title("EOB library", "Multi-select")
-        for pack, name in exercise.PACKS.items():
-            count = len(exercise.PACK_CARDS[pack])
+        panel_title("Exercise EOB selection")
+        st.caption("Each fictional regional list selects published entries for study.")
+        for pack, name in library.PACKS.items():
             st.checkbox(
-                f"**{name}**  \n{exercise.PACK_CODES[pack]} · {count} cards",
+                f"**{name}**  \n{library.PACK_CODES[pack]} · {' / '.join(library.PACK_SYSTEMS[pack])}",
                 key=f"pack_{pack}",
                 value=pack in state.packs,
                 on_change=select_pack,
                 width="stretch",
             )
-        if shared:
-            st.caption(
-                f"Shared across packs · {', '.join(shared)}. The query returns each card once."
-            )
         st.button(
-            "Query catalogue",
+            "Query public catalogue",
             key="query_catalogue",
             icon=":material/database:",
             type="primary",
@@ -151,187 +159,240 @@ def eob_view() -> None:
             on_click=query_catalogue,
         )
         if not state.packs:
-            st.caption("Select an EOB pack to enable the query.")
+            st.caption("Select an EOB to query its systems.")
     with right:
         briefing_notes()
 
 
 def catalogue_view() -> None:
     state = st.session_state
-    source = state.source_cards
+    records = state.records
     page_heading(
-        "Catalogue query",
-        "Inspect the teaching cards and their draft handbook citations.",
+        "Source catalogue",
+        "Inspect the system identities and the publications behind the names.",
     )
+    with st.container(key="card_identities"):
+        panel_title("System identities", f"{len(records)} records")
+        reference_table(records, source=True)
     left, right = st.columns([1.6, 1], gap="medium")
-    with left, st.container(key="card_source_chart"):
-        panel_title("Citation overlap")
-        st.caption("Each box spans the pages and editions cited by one teaching card.")
-        citation_chart(source, "source_chart")
-        with st.expander("RF and pulse-width example", icon=":material/graphic_eq:"):
-            st.html(
-                '<img class="concept-plot" src="app/static/spectrum-example.svg" '
-                'alt="A schematic with radio frequency on the horizontal axis and pulse width on the vertical axis. '
-                'Two fictional ranges share the small hatched intersection.">'
-            )
-            st.caption(
-                "The hatched area belongs to both example ranges. This unscaled illustration introduces "
-                "spectrum terminology. The catalogue review uses handbook page and edition data."
-            )
+    with left, st.container(key="card_chart"):
+        panel_title("Catalogue name entries")
+        st.caption(
+            "One bar per system, counting the name entries collected from the selected sources."
+        )
+        alias_chart(records, key="source_chart")
     with right, st.container(key="card_receipt"):
-        panel_title("Query receipt")
-        st.html(
-            '<dl class="receipt">'
-            f"<div><dt>Source</dt><dd>{exercise.HANDBOOK}</dd></div>"
-            f"<div><dt>Selected packs</dt><dd>{', '.join(exercise.PACK_CODES[p] for p in state.packs)}</dd></div>"
-            f"<div><dt>Distinct cards</dt><dd>{len(source)}</dd></div>"
-            f"<div><dt>Overlapping pairs</dt><dd>{len(exercise.overlap_pairs(source))}</dd></div></dl>"
+        panel_title("Library scope")
+        st.markdown("**Selected reading lists**")
+        st.write(" · ".join(library.PACKS[p] for p in state.packs))
+        st.caption(
+            "Prepare the name index and review source coverage, or build an edition directly from the published entries."
         )
         st.button(
-            "Choose review jobs",
+            "Choose library jobs",
             type="primary",
-            icon=":material/tune:",
             width="stretch",
+            icon=":material/tune:",
             on_click=go,
             args=("jobs",),
         )
-    with st.container(key="card_query_table"):
-        panel_title("Source records", f"{len(source)} cards")
-        card_table(source, source=True)
+        st.button(
+            "Build from source",
+            width="stretch",
+            icon=":material/library_books:",
+            on_click=build_library,
+            kwargs={"from_source": True},
+        )
+    with st.container(key="card_sources"):
+        panel_title("Source register")
+        bibliography(records)
+    spectrum_vocabulary()
 
 
 def jobs_view() -> None:
     state = st.session_state
-    source = state.source_cards
-    completed = "prepared" in state
+    source = state.records
+    prepared = state.get("prepared")
     page_heading(
-        "Review jobs",
-        "Run catalogue checks and inspect their effect on the selected citations.",
+        "Prepare library records",
+        "Review the name index and provenance before building a library edition.",
     )
-    left, right = st.columns([1.6, 1], gap="medium")
-    with left, st.container(key="card_result_chart"):
-        if completed:
-            panel_title("Reviewed citations", f"{len(state.jobs)} jobs run")
-            before, after = (
-                len(exercise.overlap_pairs(frame)) for frame in [source, state.prepared]
-            )
+    left, right = st.columns([1.5, 1], gap="medium")
+    with left, st.container(key="card_comparison"):
+        panel_title(
+            "Catalogue name entries",
+            "Source" if prepared is None else "Source / prepared",
+        )
+        alias_chart(source, prepared, key="job_chart")
+        if prepared is not None:
+            before = sum(map(len, source.aliases))
+            after = sum(map(len, prepared.aliases))
             st.caption(
-                f"Overlapping pairs · {before} before review / {after} after review"
+                f"{before} source name entries · {after} entries in the prepared index"
             )
-            citation_chart(state.prepared, "prepared_chart")
-        else:
-            panel_title("Draft citations", "Source")
-            st.caption(
-                "Run the selected jobs to see the reviewed page and edition ranges."
-            )
-            citation_chart(source, "draft_chart")
     with right, st.container(key="card_jobs", gap="small"):
-        panel_title("Job selection")
-        for job, name in exercise.JOBS.items():
+        panel_title("Library jobs")
+        for job, name in library.JOBS.items():
             st.checkbox(
-                f"**{name}**  \n{JOB_HINTS[job]}",
+                f"**{name}**  \n{library.JOB_DETAILS[job]}",
                 key=f"job_{job}",
                 value=job in state.jobs,
                 on_change=select_job,
                 width="stretch",
             )
         st.button(
-            "Run selected jobs",
+            "Run library jobs" if state.jobs else "Use source records",
             type="primary",
-            icon=":material/play_arrow:",
             width="stretch",
-            on_click=run_jobs,
-            disabled=not state.jobs,
+            icon=":material/play_arrow:",
+            on_click=prepare_records,
         )
-        if not state.jobs:
-            st.caption("Select a job to run the review.")
-        if completed:
+        if prepared is not None:
             st.button(
-                "Open debrief",
-                icon=":material/inventory_2:",
+                "Build SQLite library",
                 width="stretch",
-                on_click=go,
-                args=("debrief",),
+                icon=":material/library_books:",
+                on_click=build_library,
             )
-    if completed:
-        with st.container(key="card_result_table"):
-            panel_title("Reviewed records", f"{len(state.prepared)} cards")
-            card_table(state.prepared, state.jobs)
+    if prepared is not None:
+        with st.container(key="card_records"):
+            panel_title("Prepared system records")
+            reference_table(prepared, state.jobs)
 
 
-def debrief_view() -> None:
+def search_library(blob: bytes, term: str) -> pd.DataFrame:
+    """Look up names in the database generated by this session."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(blob)
+        db.execute("PRAGMA query_only=ON")
+        entries = pd.read_sql_query(
+            "SELECT system_id, name, aliases, context FROM system_index ORDER BY length(system_id), system_id",
+            db,
+        )
+
+    def search_key(value: str) -> str:
+        return "".join(char for char in value.casefold() if char.isalnum())
+
+    needle = search_key(term)
+    if term.strip():
+        matching = [
+            bool(needle)
+            and any(
+                needle in search_key(label)
+                for label in (row.system_id, row.name, *row.aliases.split(" · "))
+            )
+            for row in entries.itertuples(index=False)
+        ]
+        entries = entries.loc[matching]
+    return entries.rename(
+        columns={
+            "system_id": "Designation",
+            "name": "System",
+            "aliases": "Indexed names",
+            "context": "Historical context",
+        }
+    )
+
+
+def library_view() -> None:
     state = st.session_state
-    blob = exercise.export_debrief(state.packs, state.jobs, state.prepared)
-    manifest, review = exercise.read_debrief(blob)
+    blob, manifest = state.artifact
     digest = hashlib.sha256(blob).hexdigest()
-    filename = f"radar-rebels-debrief-{digest[:8]}.zip"
+    filename = f"radar-rebels-{digest[:10]}.sqlite"
     page_heading(
-        "Exercise debrief", "Review the run and download the classroom archive."
+        "Built reference library",
+        "Search the compiled edition or download it for use in an offline SQLite reader.",
     )
     metrics(
         [
-            ("Reviewed cards", str(len(review)), "in the archive"),
-            ("Completed jobs", str(len(manifest["jobs"])), "in execution order"),
-            (
-                "Remaining overlaps",
-                str(manifest["stats"]["prepared_overlap_pairs"]),
-                "card pairs",
-            ),
+            ("Systems", str(manifest["system_count"]), "in this edition"),
+            ("Indexed names", str(manifest["alias_count"]), "catalogue entries"),
+            ("Sources", str(manifest["source_count"]), "linked publications"),
         ]
     )
     left, right = st.columns([1.5, 1], gap="medium")
     with left, st.container(key="card_download"):
-        panel_title("Debrief archive", f"{len(blob):,} bytes")
+        panel_title("Download library", f"{len(blob):,} bytes")
         st.html(
-            f'<div class="file-summary"><span class="file-type">ZIP</span><div><strong>{filename}</strong>'
-            "<small>Verified desktop archive</small></div></div>"
-        )
-        st.write(
-            "Open review.csv for the card results and manifest.json for the source, jobs and checksum."
+            f'<div class="file-summary"><span class="file-type">DB</span><div><strong>{filename}</strong>'
+            "<small>Verified SQLite database</small></div></div>"
         )
         st.download_button(
-            "Download debrief",
+            "Download SQLite library",
             data=blob,
             file_name=filename,
-            mime="application/zip",
+            mime="application/vnd.sqlite3",
             key="download",
             icon=":material/download:",
             type="primary",
             on_click="ignore",
         )
-        with st.expander("Verify a downloaded copy"):
-            st.caption("SHA-256 of the complete ZIP file")
+        with st.expander("File checksum"):
+            st.caption("SHA-256 of the complete database")
             st.code(digest, language=None, wrap_lines=True)
     with right, st.container(key="card_manifest"):
-        panel_title("Run manifest")
+        panel_title("Edition details")
         st.markdown("**Exercise EOBs**")
-        st.write(", ".join(exercise.PACKS[p] for p in manifest["pack_ids"]))
-        st.markdown("**Job sequence**")
-        st.markdown(
-            "\n".join(
-                f"{i}. {exercise.JOBS[j]}" for i, j in enumerate(manifest["jobs"], 1)
-            )
+        st.write(", ".join(library.PACKS[p] for p in state.packs))
+        st.markdown("**Jobs applied**")
+        st.write(" · ".join(library.JOBS[j] for j in state.jobs) or "Source records")
+    with st.container(key="card_search"):
+        panel_title("Search this library")
+        term = st.text_input(
+            "System name or designation",
+            placeholder="e.g. Osa, SA-6 or S-300V",
+            key="inventory_search",
         )
+        matches = search_library(blob, term)
+        if matches.empty:
+            st.info("No system in this edition matches that name.")
+        else:
+            st.dataframe(
+                matches[["Designation", "System", "Indexed names"]],
+                hide_index=True,
+                width="stretch",
+            )
+            names = dict(zip(matches.Designation, matches.System, strict=True))
+            selected = st.selectbox(
+                "Inspect an entry",
+                list(names),
+                format_func=lambda code: f"{code} · {names[code]}",
+            )
+            record = matches.loc[matches.Designation == selected].iloc[0]
+            st.write(record["Historical context"])
+            with closing(sqlite3.connect(":memory:")) as db:
+                db.deserialize(blob)
+                db.execute("PRAGMA query_only=ON")
+                citations = db.execute(
+                    """SELECT s.publisher, s.title, s.url, ss.locator, ss.annotation
+                       FROM system_sources AS ss JOIN sources AS s USING (source_id)
+                       WHERE ss.system_id = ? ORDER BY s.publisher, s.title""",
+                    (selected,),
+                ).fetchall()
+            for publisher, title, url, locator, annotation in citations:
+                st.markdown(f"{annotation} [{publisher} · {title}]({url})")
+                st.caption(locator)
+        st.caption("Names, context and citations are read from the compiled database.")
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="radar-rebels · EW training lab",
+        page_title="radar-rebels · EW reference library",
         page_icon=str(ROOT / "static/mark.svg"),
         layout="wide",
         initial_sidebar_state=248,
     )
     state = st.session_state
-    state.setdefault("view", "eobs")
+    state.setdefault("view", "scope")
     state.setdefault("packs", ("NORTH", "RHINE"))
-    state.setdefault("jobs", ("index", "flag"))
+    state.setdefault("jobs", ("aliases", "citations"))
     st.html(ROOT / "style.css")
     sidebar()
     {
-        "eobs": eob_view,
+        "scope": scope_view,
         "catalogue": catalogue_view,
         "jobs": jobs_view,
-        "debrief": debrief_view,
+        "library": library_view,
     }[state.view]()
 
 
