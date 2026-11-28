@@ -9,6 +9,7 @@ import streamlit as st
 
 from radar_rebels import bench, library
 from radar_rebels.bench_plot import plot_pulses
+from radar_rebels.eob_atlas_view import atlas_view
 from radar_rebels.presentation import (
     ROOT,
     briefing_notes,
@@ -21,7 +22,8 @@ from radar_rebels.presentation import (
 
 NAVIGATION = {
     "bench": ("RF overlap", "graphic_eq"),
-    "scope": ("Library scope", "map"),
+    "atlas": ("EOB atlas", "map"),
+    "scope": ("Library scope", "bookmarks"),
     "catalogue": ("Source catalogue", "database"),
     "jobs": ("Prepare records", "tune"),
     "library": ("Built library", "library_books"),
@@ -98,10 +100,11 @@ def sidebar() -> None:
     state = st.session_state
     requirements = {
         "bench": "",
+        "atlas": "",
         "scope": "",
         "catalogue": ""
         if "records" in state
-        else "Select an EOB and query the public catalogue.",
+        else "Select a reading list and query the public catalogue.",
         "jobs": "" if "records" in state else "Query the catalogue to prepare records.",
         "library": ""
         if "artifact" in state
@@ -180,7 +183,7 @@ def scope_view() -> None:
     metrics(
         [
             (
-                "Exercise EOBs",
+                "Reading lists",
                 str(len(state.packs)),
                 f"of {len(library.PACKS)} selected",
             ),
@@ -192,11 +195,9 @@ def scope_view() -> None:
             ("Library format", "SQLite", "portable desktop edition"),
         ]
     )
-    left, right = st.columns([1.5, 1], gap="medium")
-    with left:
-        exercise_map(state.packs)
-    with right, st.container(key="card_packs", gap="small"):
-        panel_title("Exercise EOB selection")
+    left, right = st.columns([1.4, 1], gap="medium")
+    with left, st.container(key="card_packs", gap="small"):
+        panel_title("Historical reading lists")
         st.caption("Each fictional regional list selects published entries for study.")
         for pack, name in library.PACKS.items():
             st.checkbox(
@@ -216,9 +217,19 @@ def scope_view() -> None:
             on_click=query_catalogue,
         )
         if not state.packs:
-            st.caption("Select an EOB to query its systems.")
+            st.caption("Select a reading list to query its systems.")
     with right:
+        with st.container(key="card_atlas_link"):
+            panel_title("Regional exercise maps")
+            st.write(
+                "View fictional emitters and their EOB memberships across four areas."
+            )
+            st.button(
+                "Open EOB atlas", icon=":material/map:", on_click=go, args=("atlas",)
+            )
         briefing_notes()
+        with st.expander("Reading-list locations in Germany"):
+            exercise_map(state.packs)
 
 
 def catalogue_view() -> None:
@@ -350,7 +361,7 @@ def library_view() -> None:
         [
             ("Systems", str(manifest["system_count"]), "in this edition"),
             ("Indexed names", str(manifest["alias_count"]), "catalogue entries"),
-            ("Exercise EOBs", str(len(state.packs)), "selected for this build"),
+            ("Reading lists", str(len(state.packs)), "selected for this build"),
         ]
     )
     left, right = st.columns([1.5, 1], gap="medium")
@@ -375,7 +386,7 @@ def library_view() -> None:
             st.code(digest, language=None, wrap_lines=True)
     with right, st.container(key="card_manifest"):
         panel_title("Edition details")
-        st.markdown("**Exercise EOBs**")
+        st.markdown("**Reading lists**")
         st.write(", ".join(library.PACKS[p] for p in state.packs))
         st.markdown("**Jobs applied**")
         st.write(" · ".join(library.JOBS[j] for j in state.jobs) or "Source records")
@@ -422,6 +433,7 @@ def main() -> None:
     sidebar()
     {
         "bench": bench_view,
+        "atlas": atlas_view,
         "scope": scope_view,
         "catalogue": catalogue_view,
         "jobs": jobs_view,

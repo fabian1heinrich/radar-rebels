@@ -1,6 +1,6 @@
 # radar-rebels
 
-An offline Streamlit app with a pulse-generator bench and an electronic warfare reference catalogue. **RF overlap** opens first. **Library scope** starts the separate workflow for building a desktop edition of the public system records. The app uses a dark theme and sidebar navigation.
+An offline Streamlit app with a pulse-generator bench and an electronic warfare reference catalogue. **RF overlap** opens first. **EOB atlas** displays regional exercise maps. **Library scope** starts the separate workflow for building a desktop edition of the public system records. The app uses a dark theme and sidebar navigation.
 
 ## Explore RF and pulse width
 
@@ -18,9 +18,24 @@ sqlite3 -readonly src/radar_rebels/assets/reference.sqlite   'SELECT label, rf_m
 
 The checked-in [SQL seed](src/radar_rebels/assets/reference.sql) can recreate the database in an empty file for inspection.
 
+## Explore regional EOBs
+
+Open **EOB atlas** in the sidebar and choose an **Exercise area**. Each area has two prepared electronic orders of battle.
+
+| Area | Prepared EOBs |
+| --- | --- |
+| Germany | DE-A Linden and DE-B Oak |
+| Kaliningrad border region | KG-A Amber and KG-B Glass |
+| Romania | RO-A Willow and RO-B Reed |
+| Baltic–Russian border region | BA-A Birch and BA-B Alder |
+
+One EOB shows four emitters. With both visible, the map shows six distinct emitters, including two shared by the lists. The marker IDs match the emitter register. Each area remembers its selection when you switch away and back. Clear both lists to inspect the geography alone.
+
+The four [local map files](src/radar_rebels/assets/regions/) contain their own land, water, boundaries and labels. The app embeds the selected map directly in the page. Exercise rosters are stored in [SQLite](src/radar_rebels/assets/reference.sqlite). The 24 fictional emitter IDs have schematic display slots; their positions are illustrative.
+
 ## Build a reference library
 
-1. Under **Library scope**, select the exercise EOBs. North Sea and Rhineland together select three system records. The Germany map highlights the fictional exercise desks.
+1. Under **Library scope**, select historical reading lists. North Sea and Rhineland together select three system records. The **Reading-list locations in Germany** panel shows the four exercise desks.
 2. Choose **Query public catalogue** to inspect the records read from local SQLite. **Build from source** makes a desktop edition directly.
 3. To prepare the index first, choose **Choose library jobs**, select jobs and run them. The full example consolidates 16 source-name occurrences into nine entries, flags single-source records, and can run a simulated **EchoScribe** editorial review.
 4. Choose **Build SQLite library**. Search for `Gecko` to inspect the SA-8 entry, then choose **Download SQLite library**. The output includes the selected lists, system names, historical context, aliases and provenance. The build is verified and has a SHA-256 checksum.
@@ -31,7 +46,7 @@ The catalogue includes the 2K12 Kub (SA-6), 9K33 Osa (SA-8) and S-300V (SA-12). 
 
 The GitHub Actions workflow builds and tests the image. A manual run produces a transferable Linux amd64 image and checksum. All runtime assets are included. [Container and Kubernetes instructions](docs/container.md)
 
-The map uses Natural Earth boundaries and NOAA terrain. The Geist typeface ships under the SIL Open Font License. [Map sources](src/radar_rebels/assets/map-sources.md) · [Font license](src/radar_rebels/static/Geist-OFL.txt)
+The four regional maps use Natural Earth geography. The German reading-list map also includes NOAA terrain. The Geist typeface ships under the SIL Open Font License. [Map sources](src/radar_rebels/assets/map-sources.md) · [Font license](src/radar_rebels/static/Geist-OFL.txt)
 
 ## Run in GitHub Codespaces
 

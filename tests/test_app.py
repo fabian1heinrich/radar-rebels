@@ -24,6 +24,7 @@ def test_build_and_search_verified_reference_library():
     page = workspace()
     assert [b.label for b in page.sidebar.button] == [
         "RF overlap",
+        "EOB atlas",
         "Library scope",
         "Source catalogue",
         "Prepare records",

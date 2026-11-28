@@ -43,7 +43,7 @@ def exercise_map(packs: tuple[str, ...]) -> None:
     names = ", ".join(desk["name"] for desk in DESKS if desk["id"] in packs) or "none"
     description = f"Map of four fictional regional exercise desks in Germany. Selected desks: {names}."
     st.html(
-        '<section class="map-panel"><div class="map-heading"><h2>Exercise EOB regions</h2>'
+        '<section class="map-panel"><div class="map-heading"><h2>Reading-list desks</h2>'
         '<span class="map-region">Germany</span></div>'
         f'<img class="map-graphic" src="data:image/svg+xml;base64,{graphic}" alt="{escape(description, quote=True)}">'
         '<div class="map-foot"><div class="map-legend">'
@@ -63,7 +63,7 @@ def reference_table(
     }
     if source:
         values["Historical context"] = records.context
-        values["Exercise EOBs"] = records.pack_ids.map(", ".join)
+        values["Reading lists"] = records.pack_ids.map(", ".join)
     if "citations" in jobs:
         values["Citation check"] = records.citation_flag
     if "summary" in jobs:
@@ -83,7 +83,7 @@ def briefing_notes() -> None:
     with st.expander("EW terminology", icon=":material/menu_book:"):
         st.markdown(
             "**Electronic order of battle (EOB).** An EOB describes the emitters associated with a force "
-            "or activity. Here each fictional exercise list selects which systems to study."
+            "or activity. In the EOB atlas, each list selects a group of fictional exercise emitters."
         )
         st.markdown(
             "**Mission data file (MDF).** Aircraft electronic warfare equipment can carry a library "

@@ -65,6 +65,37 @@ CREATE TABLE measurement_references (
     annotation TEXT NOT NULL
 );
 
+CREATE TABLE exercise_regions (
+    region_id TEXT PRIMARY KEY NOT NULL,
+    position INTEGER NOT NULL UNIQUE,
+    label TEXT NOT NULL UNIQUE
+);
+CREATE TABLE exercise_eobs (
+    region_id TEXT NOT NULL REFERENCES exercise_regions,
+    eob_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    PRIMARY KEY (region_id, eob_id),
+    UNIQUE (region_id, position)
+);
+CREATE TABLE exercise_emitters (
+    region_id TEXT NOT NULL REFERENCES exercise_regions,
+    emitter_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    -- Ordinal on a reusable six-slot illustration. All positions are invented.
+    schematic_slot INTEGER NOT NULL CHECK (schematic_slot BETWEEN 1 AND 6),
+    PRIMARY KEY (region_id, emitter_id),
+    UNIQUE (region_id, schematic_slot)
+);
+CREATE TABLE exercise_memberships (
+    region_id TEXT NOT NULL,
+    eob_id TEXT NOT NULL,
+    emitter_id TEXT NOT NULL,
+    PRIMARY KEY (region_id, eob_id, emitter_id),
+    FOREIGN KEY (region_id, eob_id) REFERENCES exercise_eobs,
+    FOREIGN KEY (region_id, emitter_id) REFERENCES exercise_emitters
+);
+
 INSERT INTO edition VALUES (1, 'RR-2026.11.2', '2026-11-28');
 
 INSERT INTO systems VALUES
@@ -124,5 +155,57 @@ INSERT INTO measurement_references VALUES
      'https://www.keysight.com/cg/en/assets/9018-03689/user-manuals/9018-03689.pdf',
      'Pulse Modulation, pp. 193–194',
      'The bench generator example sets its carrier frequency and modulation pulse width separately.');
+
+-- Four map illustrations with independently selectable exercise rosters.
+INSERT INTO exercise_regions VALUES
+    ('germany', 1, 'Germany'),
+    ('kaliningrad', 2, 'Kaliningrad border region'),
+    ('romania', 3, 'Romania'),
+    ('baltics', 4, 'Baltic–Russian border region');
+
+INSERT INTO exercise_eobs VALUES
+    ('germany', 'DE-A', 1, 'Linden'),
+    ('germany', 'DE-B', 2, 'Oak'),
+    ('kaliningrad', 'KG-A', 1, 'Amber'),
+    ('kaliningrad', 'KG-B', 2, 'Glass'),
+    ('romania', 'RO-A', 1, 'Willow'),
+    ('romania', 'RO-B', 2, 'Reed'),
+    ('baltics', 'BA-A', 1, 'Birch'),
+    ('baltics', 'BA-B', 2, 'Alder');
+
+INSERT INTO exercise_emitters VALUES
+    ('germany', 'DE-01', 'Aster',   1),
+    ('germany', 'DE-02', 'Clover',  2),
+    ('germany', 'DE-03', 'Poppy',   3),
+    ('germany', 'DE-04', 'Sorrel',  4),
+    ('germany', 'DE-05', 'Broom',   5),
+    ('germany', 'DE-06', 'Mallow',  6),
+    ('kaliningrad', 'KG-01', 'Onyx',    1),
+    ('kaliningrad', 'KG-02', 'Beryl',   2),
+    ('kaliningrad', 'KG-03', 'Agate',   3),
+    ('kaliningrad', 'KG-04', 'Flint',   4),
+    ('kaliningrad', 'KG-05', 'Jasper',  5),
+    ('kaliningrad', 'KG-06', 'Topaz',   6),
+    ('romania', 'RO-01', 'Maple',   1),
+    ('romania', 'RO-02', 'Hazel',   2),
+    ('romania', 'RO-03', 'Spruce',  3),
+    ('romania', 'RO-04', 'Cedar',   4),
+    ('romania', 'RO-05', 'Beech',   5),
+    ('romania', 'RO-06', 'Rowan',   6),
+    ('baltics', 'BA-01', 'Sage',    1),
+    ('baltics', 'BA-02', 'Thyme',   2),
+    ('baltics', 'BA-03', 'Basil',   3),
+    ('baltics', 'BA-04', 'Rue',     4),
+    ('baltics', 'BA-05', 'Fennel',  5),
+    ('baltics', 'BA-06', 'Anise',   6);
+
+-- The first roster contains slots 1–4 and the second 3–6. Shared emitters
+-- keep their identity and drawing slot when both rosters are selected.
+INSERT INTO exercise_memberships (region_id, eob_id, emitter_id)
+SELECT l.region_id, l.eob_id, e.emitter_id
+FROM exercise_eobs l JOIN exercise_emitters e USING (region_id)
+WHERE (l.position = 1 AND e.schematic_slot <= 4)
+   OR (l.position = 2 AND e.schematic_slot >= 3)
+ORDER BY l.region_id, l.position, e.schematic_slot;
 
 COMMIT;
