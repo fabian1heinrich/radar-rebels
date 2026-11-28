@@ -7,21 +7,20 @@ from contextlib import closing
 import pandas as pd
 import streamlit as st
 
-from radar_rebels import library
+from radar_rebels import bench, library
+from radar_rebels.bench_plot import plot_pulses
 from radar_rebels.presentation import (
     ROOT,
-    alias_chart,
-    bibliography,
     briefing_notes,
     exercise_map,
     metrics,
     page_heading,
     panel_title,
     reference_table,
-    spectrum_vocabulary,
 )
 
 NAVIGATION = {
+    "bench": ("RF overlap", "graphic_eq"),
     "scope": ("Library scope", "map"),
     "catalogue": ("Source catalogue", "database"),
     "jobs": ("Prepare records", "tune"),
@@ -31,7 +30,7 @@ NAVIGATION = {
 
 def go(view: str) -> None:
     state = st.session_state
-    if view != "scope" and "records" not in state:
+    if view in {"catalogue", "jobs", "library"} and "records" not in state:
         view = "scope"
     elif view == "library" and "artifact" not in state:
         view = "jobs"
@@ -98,6 +97,7 @@ def build_library(*, from_source: bool = False) -> None:
 def sidebar() -> None:
     state = st.session_state
     requirements = {
+        "bench": "",
         "scope": "",
         "catalogue": ""
         if "records" in state
@@ -113,7 +113,7 @@ def sidebar() -> None:
             "<div><strong>radar-rebels</strong><span>EW reference libraries</span></div></div>"
         )
         with st.container(key="workflow_navigation", gap="xxsmall"):
-            st.html('<p class="rail-label">Library workflow</p>')
+            st.html('<p class="rail-label">Workspace</p>')
             for view, (name, icon) in NAVIGATION.items():
                 st.button(
                     name,
@@ -131,6 +131,41 @@ def sidebar() -> None:
                 '<div class="rail-library"><span class="rail-label">Local collection</span>'
                 f"<strong>Surface-to-air systems</strong><code>{library.SOURCE_EDITION}</code></div>"
             )
+
+
+def bench_view() -> None:
+    rows = bench.samples()
+    page_heading(
+        "RF and pulse-width overlap",
+        "Compare the carrier frequency and pulse duration of five fictional lab-generator channels.",
+        section="Signal bench",
+    )
+    labels = dict(zip(rows.key, rows.label, strict=True))
+    keys = rows.key.tolist()
+    selected = st.multiselect(
+        "Visible channels",
+        keys,
+        default=keys,
+        format_func=labels.__getitem__,
+        key="channel",
+        persist_state="session",
+        placeholder="Select lab channels",
+    )
+    with st.container(key="card_bench"):
+        plot_pulses(rows[rows.key.isin(selected)], key="bench_envelopes")
+    with st.expander("How to read the axes"):
+        st.markdown(
+            "**RF carrier frequency (MHz)** counts oscillations of the carrier inside the pulse. "
+            "One megahertz is one million cycles per second."
+        )
+        st.markdown(
+            "**Pulse width (µs)** is the time between the rising and falling edges of a pulse envelope, "
+            "measured here at half its amplitude. One microsecond is one millionth of a second."
+        )
+        st.caption(
+            "The channel envelopes are illustrative laboratory settings. "
+            "The historical system library has its own catalogue."
+        )
 
 
 def scope_view() -> None:
@@ -191,18 +226,12 @@ def catalogue_view() -> None:
     records = state.records
     page_heading(
         "Source catalogue",
-        "Inspect the system identities and the publications behind the names.",
+        "Review the names and historical context in the local SQLite catalogue.",
     )
-    with st.container(key="card_identities"):
+    left, right = st.columns([1.8, 1], gap="medium")
+    with left, st.container(key="card_identities"):
         panel_title("System identities", f"{len(records)} records")
         reference_table(records, source=True)
-    left, right = st.columns([1.6, 1], gap="medium")
-    with left, st.container(key="card_chart"):
-        panel_title("Catalogue name entries")
-        st.caption(
-            "One bar per system, counting the name entries collected from the selected sources."
-        )
-        alias_chart(records, key="source_chart")
     with right, st.container(key="card_receipt"):
         panel_title("Library scope")
         st.markdown("**Selected reading lists**")
@@ -225,10 +254,6 @@ def catalogue_view() -> None:
             on_click=build_library,
             kwargs={"from_source": True},
         )
-    with st.container(key="card_sources"):
-        panel_title("Source register")
-        bibliography(records)
-    spectrum_vocabulary()
 
 
 def jobs_view() -> None:
@@ -239,20 +264,8 @@ def jobs_view() -> None:
         "Prepare library records",
         "Review the name index and provenance before building a library edition.",
     )
-    left, right = st.columns([1.5, 1], gap="medium")
-    with left, st.container(key="card_comparison"):
-        panel_title(
-            "Catalogue name entries",
-            "Source" if prepared is None else "Source / prepared",
-        )
-        alias_chart(source, prepared, key="job_chart")
-        if prepared is not None:
-            before = sum(map(len, source.aliases))
-            after = sum(map(len, prepared.aliases))
-            st.caption(
-                f"{before} source name entries · {after} entries in the prepared index"
-            )
-    with right, st.container(key="card_jobs", gap="small"):
+    left, right = st.columns([1, 1.5], gap="medium")
+    with left, st.container(key="card_jobs", gap="small"):
         panel_title("Library jobs")
         for job, name in library.JOBS.items():
             st.checkbox(
@@ -276,9 +289,17 @@ def jobs_view() -> None:
                 icon=":material/library_books:",
                 on_click=build_library,
             )
-    if prepared is not None:
-        with st.container(key="card_records"):
+    with right, st.container(key="card_records"):
+        if prepared is None:
+            panel_title("Selected system records")
+            reference_table(source)
+        else:
             panel_title("Prepared system records")
+            before = sum(map(len, source.aliases))
+            after = sum(map(len, prepared.aliases))
+            st.caption(
+                f"{before} original name entries · {after} prepared index entries"
+            )
             reference_table(prepared, state.jobs)
 
 
@@ -329,7 +350,7 @@ def library_view() -> None:
         [
             ("Systems", str(manifest["system_count"]), "in this edition"),
             ("Indexed names", str(manifest["alias_count"]), "catalogue entries"),
-            ("Sources", str(manifest["source_count"]), "linked publications"),
+            ("Exercise EOBs", str(len(state.packs)), "selected for this build"),
         ]
     )
     left, right = st.columns([1.5, 1], gap="medium")
@@ -382,19 +403,7 @@ def library_view() -> None:
             )
             record = matches.loc[matches.Designation == selected].iloc[0]
             st.write(record["Historical context"])
-            with closing(sqlite3.connect(":memory:")) as db:
-                db.deserialize(blob)
-                db.execute("PRAGMA query_only=ON")
-                citations = db.execute(
-                    """SELECT s.publisher, s.title, s.url, ss.locator, ss.annotation
-                       FROM system_sources AS ss JOIN sources AS s USING (source_id)
-                       WHERE ss.system_id = ? ORDER BY s.publisher, s.title""",
-                    (selected,),
-                ).fetchall()
-            for publisher, title, url, locator, annotation in citations:
-                st.markdown(f"{annotation} [{publisher} · {title}]({url})")
-                st.caption(locator)
-        st.caption("Names, context and citations are read from the compiled database.")
+        st.caption("Search results are read from the compiled database.")
 
 
 def main() -> None:
@@ -405,13 +414,14 @@ def main() -> None:
         initial_sidebar_state=248,
     )
     state = st.session_state
-    state.setdefault("view", "scope")
+    state.setdefault("view", "bench")
     state.setdefault("packs", ("NORTH", "RHINE"))
     state.setdefault("jobs", ("aliases", "citations"))
     go(state.view)
     st.html(ROOT / "style.css")
     sidebar()
     {
+        "bench": bench_view,
         "scope": scope_view,
         "catalogue": catalogue_view,
         "jobs": jobs_view,

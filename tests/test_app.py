@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import closing
 
@@ -6,9 +7,11 @@ from streamlit.testing.v1 import AppTest
 from radar_rebels import app
 
 
-def workspace():
+def workspace(*, scope=True):
     page = AppTest.from_file(app.__file__, default_timeout=30).run()
     assert not page.exception
+    if scope:
+        page.sidebar.button(key="nav_scope").click().run()
     return page
 
 
@@ -20,6 +23,7 @@ def click(page, label):
 def test_build_and_search_verified_reference_library():
     page = workspace()
     assert [b.label for b in page.sidebar.button] == [
+        "RF overlap",
         "Library scope",
         "Source catalogue",
         "Prepare records",
@@ -85,3 +89,24 @@ def test_stale_buttons_return_to_the_step_that_supplies_missing_data():
     click(page, "Build SQLite library")
     assert page.session_state["view"] == "jobs"
     assert page.sidebar.button(key="nav_library").disabled
+
+
+def test_landing_plot_and_selection_survive_library_navigation():
+    page = workspace(scope=False)
+    assert page.session_state["view"] == "bench"
+    pick = page.multiselect(key="channel")
+    assert len(pick.value) == 5
+    chart = page.get("vega_lite_chart")[0]
+    spec = json.loads(chart.proto.spec)
+    axes = spec["layer"][0]["encoding"]
+    assert (axes["x"]["field"], axes["x2"]["field"]) == ("rf_min_mhz", "rf_max_mhz")
+    assert (axes["y"]["field"], axes["y2"]["field"]) == ("width_min_us", "width_max_us")
+    pick.set_value(["A", "B"]).run()
+    page.sidebar.button(key="nav_scope").click().run()
+    click(page, "Query public catalogue")
+    assert "Citations" not in page.main.dataframe[0].value.columns
+    page.sidebar.button(key="nav_bench").click().run()
+    assert page.multiselect(key="channel").value == ["A", "B"]
+    page.multiselect(key="channel").set_value([]).run()
+    assert not page.exception
+    assert any("Select a bench channel" in message.value for message in page.info)

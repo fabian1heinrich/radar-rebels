@@ -74,6 +74,13 @@
   letter-spacing: .11em;
 }
 .st-key-workflow_navigation { margin-top: .6rem; }
+.st-key-channel [data-tag] {
+  color: #e7eff6;
+  background: #304150;
+  border: 1px solid #506374;
+}
+.st-key-channel [data-tag] button,
+.st-key-channel [data-tag] [title] { color: inherit; }
 .st-key-workflow_navigation .rail-label { padding-left: .7rem; }
 .st-key-workflow_navigation button {
   min-height: 44px;
@@ -212,12 +219,6 @@
   color: var(--rr-text);
   font: 610 1.35rem/1.18 var(--rr-display);
   letter-spacing: -.035em;
-}
-.concept-plot {
-  display: block;
-  width: 100%;
-  max-width: 600px;
-  height: auto;
 }
 .panel-detail,
 .map-region {

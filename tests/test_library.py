@@ -19,7 +19,7 @@ def test_union_preserves_source_labels_and_selected_reading_list_memberships():
         raw.loc["SA-6", "aliases"]
     )
     full = library.sources(raw.index)
-    assert len(full) == 6 and full.source_id.is_unique
+    assert len(full) == 7 and full.source_id.is_unique
     assert full.accessed.eq("2026-11-28").all()
     assert full.url.str.startswith("https://").all()
     assert full.annotation.str.len().gt(20).all()
@@ -37,7 +37,7 @@ def test_job_effects_are_independent_and_source_spellings_remain_immutable():
     initial = raw.copy(deep=True)
     baseline = library.prepare(raw)
     reviewed = library.prepare(raw, reversed(library.JOBS)).set_index("system_id")
-    assert sum(map(len, baseline.aliases)) == 15
+    assert sum(map(len, baseline.aliases)) == 16
     assert sum(map(len, reviewed.aliases)) == 9
     assert set(reviewed.loc["SA-6", "aliases"]) == {"2K12 Kub", "SA-6", "Gainful"}
     assert reviewed.loc["SA-12", "citation_flag"] == "Single-source entry"

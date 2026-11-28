@@ -3,34 +3,39 @@
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Collection, Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from statistics import median
 
 import pandas as pd
 
-ACCESSED = "2026-11-28"
-SOURCE_EDITION = "RR-2026.11"
-PACKS = {
-    "NORTH": "North Sea",
-    "RHINE": "Rhineland",
-    "ELBE": "Elbe Valley",
-    "ALPINE": "Alpine Foreland",
-}
-PACK_CODES = {
-    "NORTH": "LIB-N01",
-    "RHINE": "LIB-R02",
-    "ELBE": "LIB-E03",
-    "ALPINE": "LIB-A04",
-}
-# Regional reading groups are fictional. Membership selects publications for discussion.
-PACK_SYSTEMS = {
-    "NORTH": ("SA-6", "SA-8"),
-    "RHINE": ("SA-8", "SA-12"),
-    "ELBE": ("SA-6", "SA-12"),
-    "ALPINE": ("SA-6", "SA-8", "SA-12"),
-}
+from radar_rebels.database import open_reference
+
+
+def _load_scope():
+    with open_reference() as db:
+        code, accessed = db.execute("SELECT code, accessed FROM edition").fetchone()
+        packs = db.execute(
+            "SELECT pack_id, name, code FROM reading_lists ORDER BY position"
+        ).fetchall()
+        members = defaultdict(list)
+        for pack, identifier in db.execute("""
+            SELECT pack_id, system_id FROM list_entries JOIN systems USING (system_id)
+            ORDER BY position
+        """):
+            members[pack].append(identifier)
+    return (
+        code,
+        accessed,
+        {pack: name for pack, name, _ in packs},
+        {pack: code for pack, _, code in packs},
+        {pack: tuple(members[pack]) for pack, _, _ in packs},
+    )
+
+
+SOURCE_EDITION, ACCESSED, PACKS, PACK_CODES, PACK_SYSTEMS = _load_scope()
 JOBS = {
     "aliases": "Consolidate alias index",
     "citations": "Flag citation coverage",
@@ -42,21 +47,6 @@ JOB_DETAILS = {
     "citations": "Mark records that rely on a single publication in this edition.",
     "summary": "Calculate the median number of labels per cited publication for each record.",
     "echo": "Draft an editorial note using local rules. AI execution is simulated.",
-}
-
-_SYSTEMS = {
-    "SA-6": (
-        "2K12 Kub",
-        "The Polish Aviation Museum traces the Soviet Kub to the early 1960s. In 2021, the Luftwaffe described using an SA-6 inherited from East Germany’s National People’s Army for training.",
-    ),
-    "SA-8": (
-        "9K33 Osa",
-        "A 2017 U.S. Air Force photo essay uses the names 9K33 Osa and SA-8 Gecko. A Smithsonian finding aid also lists Romb under the SA-8 heading.",
-    ),
-    "SA-12": (
-        "S-300V",
-        "A September 1997 agreement on confidence-building measures records SA-12 as the U.S. designation for the S-300V.",
-    ),
 }
 
 
@@ -71,69 +61,6 @@ class Citation:
     annotation: str
     labels: tuple[str, ...]
 
-
-_CITATIONS = (
-    Citation(
-        "SA-6",
-        "PL-MUSEUM",
-        "Polish Aviation Museum",
-        "Detection and guidance station SURN 1S91M1",
-        "https://muzeumlotnictwa.pl/en/eksponaty/stacja-wykrywania-i-naprowadzania-surn-1s91m1-2/",
-        "Collection entry, opening two paragraphs",
-        "The museum identifies its exhibit as part of the 2K12 Kub and dates the family’s development to the early 1960s.",
-        ("2K12 Kub", "SA-6", "Gainful"),
-    ),
-    Citation(
-        "SA-6",
-        "CZ-WHITEPAPER",
-        "Czech Ministry of Defence",
-        "Bílá kniha o obraně",
-        "https://vlada.gov.cz/assets/ppov/brs/dokumenty/bila_kniha_o_obrane.pdf",
-        "2011 edition, p. 157, entry for 2K12 KUB",
-        "The ministry’s list of abbreviations uses the capitalized spelling KUB and gives the SA-6 name.",
-        ("2K12 KUB", "SA-6", "Gainful"),
-    ),
-    Citation(
-        "SA-6",
-        "DE-LUFTWAFFE",
-        "Bundeswehr · Luftwaffe",
-        "Flugabwehrraketensystem SA-6",
-        "https://www.bundeswehr.de/de/organisation/luftwaffe/aktuelles/ace21-sa-6-5090012",
-        "31 May 2021, historical overview",
-        "The Luftwaffe described the transfer of the SA-6 from the former East German armed forces and its subsequent use in training.",
-        ("SA-6",),
-    ),
-    Citation(
-        "SA-8",
-        "USAF-PHOTO",
-        "U.S. Air Force · 20th Fighter Wing Public Affairs",
-        "An up-close look at the 20th FW mission",
-        "https://www.shaw.af.mil/News/Article-Display/Article/1060804/an-up-close-look-at-the-20th-fw-mission/",
-        "26 January 2017, photo captions",
-        "Captions in the photo essay give both the Osa designation and the Gecko name.",
-        ("9K33 Osa", "SA-8", "Gecko"),
-    ),
-    Citation(
-        "SA-8",
-        "US-NASM",
-        "Smithsonian National Air and Space Museum",
-        "National Air and Space Museum Technical Reference Files: Space History",
-        "https://sirismm.si.edu/EADpdfs/NASM.XXXX.1183.O.pdf",
-        "Series O, p. 375, archival heading OS-020560-01",
-        "The finding aid lists Romb and Gecko as access terms under its SA-8 document folder.",
-        ("SA-8", "Romb", "Gecko"),
-    ),
-    Citation(
-        "SA-12",
-        "US-STATE",
-        "U.S. Department of State",
-        "Agreement on Confidence-Building Measures Related to Systems to Counter Ballistic Missiles Other Than Strategic Ballistic Missiles",
-        "https://1997-2001.state.gov/global/arms/factsheets/missdef/abm_cbm.html",
-        "26 September 1997, General Provisions, section I.1",
-        "The agreement identifies SA-12 as the American name for the system it calls S-300V.",
-        ("S-300V", "SA-12"),
-    ),
-)
 
 _IDENTITY_COLUMNS = [
     "system_id",
@@ -155,7 +82,7 @@ _SOURCE_COLUMNS = [
 ]
 
 
-def _selection(ids: Iterable[str], options: dict) -> list[str]:
+def _selection(ids: Iterable[str], options: Collection[str]) -> list[str]:
     selected = {ids} if isinstance(ids, str) else set(ids)
     if not selected.issubset(options):
         raise ValueError("Unrecognized reference-library selection.")
@@ -163,8 +90,18 @@ def _selection(ids: Iterable[str], options: dict) -> list[str]:
 
 
 def _citations(system_ids: Iterable[str] | None) -> list[Citation]:
-    selected = _SYSTEMS if system_ids is None else _selection(system_ids, _SYSTEMS)
-    return [row for row in _CITATIONS if row.system_id in selected]
+    with open_reference() as db:
+        records = db.execute(
+            """SELECT system_id, source_id, publisher, title, url, locator, annotation, labels_json
+               FROM citations ORDER BY position"""
+        ).fetchall()
+    available = {row[0] for row in records}
+    selected = available if system_ids is None else _selection(system_ids, available)
+    return [
+        Citation(*row[:-1], tuple(json.loads(row[-1])))
+        for row in records
+        if row[0] in selected
+    ]
 
 
 def sources(system_ids: Iterable[str] | None = None) -> pd.DataFrame:
@@ -202,24 +139,33 @@ def alias_citations(system_ids: Iterable[str] | None = None) -> pd.DataFrame:
 def query(pack_ids: Iterable[str]) -> pd.DataFrame:
     """Take the union of a selection of fictional reading lists."""
     selected = _selection(pack_ids, PACKS)
-    rows = []
-    for identifier, (name, context) in _SYSTEMS.items():
-        memberships = tuple(
-            pack for pack in selected if identifier in PACK_SYSTEMS[pack]
-        )
-        if memberships:
-            citations = _citations(identifier)
-            rows.append(
-                (
-                    identifier,
-                    name,
-                    context,
-                    memberships,
-                    tuple(label for citation in citations for label in citation.labels),
-                    tuple(citation.source_id for citation in citations),
-                )
+    if not selected:
+        return pd.DataFrame(columns=_IDENTITY_COLUMNS)
+    placeholders = ", ".join("?" for _ in selected)
+    with open_reference() as db:
+        systems = db.execute(
+            f"""SELECT system_id, name, context FROM systems WHERE system_id IN
+                (SELECT system_id FROM list_entries WHERE pack_id IN ({placeholders}))
+                ORDER BY position""",
+            selected,
+        ).fetchall()
+    citations = defaultdict(list)
+    for item in _citations(row[0] for row in systems):
+        citations[item.system_id].append(item)
+    return pd.DataFrame(
+        [
+            (
+                identifier,
+                name,
+                context,
+                tuple(pack for pack in selected if identifier in PACK_SYSTEMS[pack]),
+                tuple(label for item in citations[identifier] for label in item.labels),
+                tuple(item.source_id for item in citations[identifier]),
             )
-    return pd.DataFrame(rows, columns=_IDENTITY_COLUMNS)
+            for identifier, name, context in systems
+        ],
+        columns=_IDENTITY_COLUMNS,
+    )
 
 
 def catalog() -> pd.DataFrame:
