@@ -1,6 +1,6 @@
 from streamlit.testing.v1 import AppTest
 
-from radar_rebels import app
+from radar_rebels import app, exercise
 
 
 def workspace():
@@ -9,47 +9,56 @@ def workspace():
     return page
 
 
-def button(page, label):
-    return next(widget for widget in page.button if widget.label == label)
+def main_button(page, label):
+    return next(button for button in page.main.button if button.label == label)
 
 
-def test_full_survey_and_stale_run_invalidation():
+def test_complete_classroom_workflow_uses_sidebar_and_invalidates_stale_results():
     page = workspace()
-    page.button(key="query_catalog").click().run()
+    assert [b.label for b in page.sidebar.button] == [
+        "Exercise EOBs",
+        "Catalogue query",
+        "Review jobs",
+        "Debrief",
+    ]
+    assert not any(b.key.startswith("nav_") for b in page.main.button)
+    assert page.sidebar.button(key="nav_catalogue").disabled
+    page.button(key="query_catalogue").click().run()
     assert not page.exception
-    assert len(page.dataframe[0].value) == 384
-    button(page, "Choose processing jobs").click().run()
-    page.checkbox(key="job_cirrus").check().run()
-    button(page, "Run selected jobs").click().run()
+    assert len(page.main.dataframe[0].value) == 7
+    page.sidebar.button(key="nav_jobs").click().run()
+    for job in ["median", "echo"]:
+        page.checkbox(key=f"job_{job}").check().run()
+    main_button(page, "Run selected jobs").click().run()
     assert not page.exception
-    assert len(page.session_state["prepared"]) == 8
-    button(page, "Review export").click().run()
+    assert len(exercise.overlap_pairs(page.session_state["prepared"])) == 3
+    assert page.session_state["prepared"].review_note.str.len().gt(0).all()
+    main_button(page, "Open debrief").click().run()
     assert not page.exception
     assert len(page.get("download_button")) == 1
 
-    button(page, "Processing").click().run()
-    page.checkbox(key="job_calibrate").check().run()
-    assert button(page, "Export").disabled
+    page.sidebar.button(key="nav_jobs").click().run()
+    page.checkbox(key="job_flag").uncheck().run()
+    assert page.sidebar.button(key="nav_debrief").disabled
     assert "prepared" not in page.session_state
-    button(page, "Plans").click().run()
-    page.checkbox(key="pick_RHINE").uncheck().run()
-    assert button(page, "Processing").disabled
-    assert "readings" not in page.session_state
-    page.button(key="query_catalog").click().run()
-    assert len(page.dataframe[0].value) == 192
+    page.sidebar.button(key="nav_eobs").click().run()
+    page.checkbox(key="pack_RHINE").uncheck().run()
+    assert page.sidebar.button(key="nav_jobs").disabled
+    assert "source_cards" not in page.session_state
+    page.button(key="query_catalogue").click().run()
+    assert len(page.main.dataframe[0].value) == 4
 
 
-def test_empty_selection_and_empty_job_list():
+def test_empty_selection_and_empty_jobs():
     page = workspace()
-    for plan in ["NORTH", "RHINE"]:
-        page.checkbox(key=f"pick_{plan}").uncheck().run()
-    assert page.button(key="query_catalog").disabled
-    assert button(page, "Query").disabled
-    page.checkbox(key="pick_ELBE").check().run()
-    page.button(key="query_catalog").click().run()
-    button(page, "Choose processing jobs").click().run()
-    for job in ["trim", "flag"]:
+    for pack in ["NORTH", "RHINE"]:
+        page.checkbox(key=f"pack_{pack}").uncheck().run()
+    assert page.button(key="query_catalogue").disabled
+    page.checkbox(key="pack_ELBE").check().run()
+    page.button(key="query_catalogue").click().run()
+    main_button(page, "Choose review jobs").click().run()
+    for job in ["index", "flag"]:
         page.checkbox(key=f"job_{job}").uncheck().run()
-    assert button(page, "Run selected jobs").disabled
-    assert button(page, "Export").disabled
+    assert main_button(page, "Run selected jobs").disabled
+    assert page.sidebar.button(key="nav_debrief").disabled
     assert not page.exception

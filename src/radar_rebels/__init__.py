@@ -1,1 +1,1 @@
-"""Radar Rebels."""
+"""radar-rebels electronic warfare classroom."""

@@ -11,12 +11,28 @@ toolbarMode = "minimal"
 showErrorLinks = false
 
 [theme]
-base = "light"
-primaryColor = "#176354"
-backgroundColor = "#f5f6f1"
-secondaryBackgroundColor = "#e9eee7"
-textColor = "#182c26"
-borderColor = "#d4dcd3"
-baseRadius = "0.65rem"
-buttonRadius = "0.55rem"
-font = "sans-serif"
+base = "dark"
+primaryColor = "#ffb653"
+backgroundColor = "#0d1117"
+secondaryBackgroundColor = "#19222c"
+textColor = "#e8edf2"
+borderColor = "#34404d"
+baseRadius = "0.5rem"
+buttonRadius = "0.45rem"
+font = "Geist, sans-serif"
+headingFont = "Geist, sans-serif"
+
+linkColor = "#a9d4f5"
+dataframeHeaderBackgroundColor = "#202a34"
+dataframeHeaderTextColor = "#dce5ed"
+dataframeBorderColor = "#303b46"
+
+[[theme.fontFaces]]
+family = "Geist"
+url = "app/static/Geist.ttf"
+weight = "100 900"
+style = "normal"
+
+[theme.sidebar]
+backgroundColor = "#11171e"
+secondaryBackgroundColor = "#202a34"

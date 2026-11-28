@@ -1,25 +1,21 @@
-# Feldatlas
+# radar-rebels
 
-Feldatlas is an offline Streamlit demonstration of batch data preparation. Select regional weather plans, query a fixed synthetic catalogue, process station measurements and download a verified binary snapshot.
+An offline Streamlit classroom exercise for a German Air Force electronic warfare scenario. Select fictional exercise EOBs, query a local handbook catalogue, run editorial checks and download a desktop debrief. The app opens in dark mode with workflow navigation in the sidebar.
 
-## Try the workflow
+## Walk through the exercise
 
-1. Keep **North Sea coast** and **Rhine valley** selected and press **Query station catalogue**. The map highlights eight stations. The catalogue returns 384 hourly temperature and relative-humidity observations from 12–13 May 2026 UTC.
-2. Inspect the source measurements and range boxes, then choose **Processing**. Select **Correct humidity bias**, **Trim range outliers**, **Flag shared ranges**, and **Cirrus Lens · simulated AI**. The simulated job creates notes from fixed rules and runs entirely locally.
-3. Run the jobs. Each station keeps all 48 source samples. The prepared display bounds use the 10th and 90th percentiles when trimming is selected. The default survey has 28 overlapping pairs before processing and 12 with all four jobs.
-4. Choose **Review export** and download the `.wxobs` archive. It contains the prepared station summaries, units, source identifier, survey window, and job manifest. Changing plans invalidates query and processing results. Changing jobs invalidates the prepared export.
+1. Select **North Sea** and **Rhineland** in the EOB library. The offline Germany map highlights two fictional regional exercise desks. Each pack references four cards. Both include EW-101, so the query returns seven distinct cards.
+2. Choose **Query catalogue**. Inspect the source table and the boxes on the citation chart. A pair of cards overlaps when both cite a common handbook page in the same edition.
+3. Choose **Review jobs**. **Verify page citations** narrows draft ranges to the handbook index. **Flag ambiguous references** lists cards sharing a citation. **Summarize editorial ratings** takes the median of three clarity scores. **EchoScribe · simulated AI** produces a review note using fixed local rules. With all four jobs, overlapping pairs fall from 14 to 3 in the default exercise.
+4. Open **Debrief** and download the ZIP. Open `review.csv` for the reviewed records and `manifest.json` for the source identifier, exercise codes, methods, counts and SHA-256 checksum. The app reads the ZIP back and verifies it against the selected exercise. Changing EOB packs requires a new query. Changing jobs requires a new review.
 
-Read a saved archive with the same desktop decoder used by the app. The decoder checks the version and embedded payload checksum.
-
-```sh
-python -c 'import sys; from pathlib import Path; from radar_rebels.weather import read_snapshot; print(read_snapshot(Path(sys.argv[1]).read_bytes())["dataset"])' path/to/survey.wxobs
-```
+In an operational workflow, the electronic order of battle (EOB) describes expected emitters and sensors, and a mission data file (MDF) supplies onboard equipment with mission-specific data. The classroom catalogue covers handbook references and their review history. The map pins denote fictional training desks. The bundled briefing notes explain EOB, MDF and signal vocabulary, including the Bundeswehr term *Elektronische Kampfführung* (EloKa). [Bundeswehr terminology FAQ](https://www.bundeswehr.de/de/organisation/cyber-und-informationsraum/aktuelles/faq-cir)
 
 ## Offline deployment
 
-The container includes the station fixture, vector map, font, chart renderer and Python dependencies. The GitHub Actions workflow builds and tests the image, and manual runs produce a transferable Linux amd64 image tarball and checksum. [Container and Kubernetes instructions](docs/container.md)
+The container carries the sample catalogue, map, chart renderer, fonts and Python dependencies. The GitHub Actions workflow builds and tests the image. A manual run produces a transferable Linux amd64 image archive and checksum. [Container and Kubernetes instructions](docs/container.md)
 
-The map uses Natural Earth boundaries and NOAA terrain. The Bricolage Grotesque display font ships under the SIL Open Font License. [Map sources](src/radar_rebels/assets/map-sources.md) · [Font license](src/radar_rebels/static/Bricolage-OFL.txt)
+The map uses Natural Earth boundaries and NOAA terrain. The Geist typeface ships under the SIL Open Font License. [Map sources](src/radar_rebels/assets/map-sources.md) · [Font license](src/radar_rebels/static/Geist-OFL.txt)
 
 ## Run in GitHub Codespaces
 
