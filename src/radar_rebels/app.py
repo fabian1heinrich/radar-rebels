@@ -168,6 +168,16 @@ def catalogue_view() -> None:
         panel_title("Citation overlap")
         st.caption("Each box spans the pages and editions cited by one teaching card.")
         citation_chart(source, "source_chart")
+        with st.expander("RF and pulse-width example", icon=":material/graphic_eq:"):
+            st.html(
+                '<img class="concept-plot" src="app/static/spectrum-example.svg" '
+                'alt="A schematic with radio frequency on the horizontal axis and pulse width on the vertical axis. '
+                'Two fictional ranges share the small hatched intersection.">'
+            )
+            st.caption(
+                "The hatched area belongs to both example ranges. This unscaled illustration introduces "
+                "spectrum terminology. The catalogue review uses handbook page and edition data."
+            )
     with right, st.container(key="card_receipt"):
         panel_title("Query receipt")
         st.html(

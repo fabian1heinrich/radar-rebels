@@ -5,7 +5,7 @@ An offline Streamlit classroom exercise for a German Air Force electronic warfar
 ## Walk through the exercise
 
 1. Select **North Sea** and **Rhineland** in the EOB library. The offline Germany map highlights two fictional regional exercise desks. Each pack references four cards. Both include EW-101, so the query returns seven distinct cards.
-2. Choose **Query catalogue**. Inspect the source table and the boxes on the citation chart. A pair of cards overlaps when both cite a common handbook page in the same edition.
+2. Choose **Query catalogue**. Inspect the source table and the boxes on the citation chart. A pair of cards overlaps when both cite a common handbook page in the same edition. The expandable RF and pulse-width example illustrates the analogous geometry using two unscaled rectangles.
 3. Choose **Review jobs**. **Verify page citations** narrows draft ranges to the handbook index. **Flag ambiguous references** lists cards sharing a citation. **Summarize editorial ratings** takes the median of three clarity scores. **EchoScribe · simulated AI** produces a review note using fixed local rules. With all four jobs, overlapping pairs fall from 14 to 3 in the default exercise.
 4. Open **Debrief** and download the ZIP. Open `review.csv` for the reviewed records and `manifest.json` for the source identifier, exercise codes, methods, counts and SHA-256 checksum. The app reads the ZIP back and verifies it against the selected exercise. Changing EOB packs requires a new query. Changing jobs requires a new review.
 
