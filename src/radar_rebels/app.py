@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from radar_rebels import workflow
+from radar_rebels import bench, workflow
 from radar_rebels.bench_plot import plot_pulses
 from radar_rebels.eob_atlas_view import atlas_view
 from radar_rebels.presentation import ROOT, page_heading, panel_title
@@ -156,8 +156,8 @@ def record_table(rows):
     )
 
 
-def bench_chart(rows, *, key, repeat=False):
-    panel_title("RF and pulse-width overlap")
+def bench_chart(rows, *, key, repeat=False, stage="Queried rows"):
+    panel_title("RF and pulse-width overlap", stage)
     st.caption(
         "Fictional generator measurements · "
         + ("repeat run" if repeat else "initial run")
@@ -218,8 +218,8 @@ def jobs_view(area, codes, area_label):
     st.caption(
         f"{area_label} · {' / '.join(codes) or 'No EOB selected'} · {state.query_origin}"
     )
-    left, right = st.columns([1, 1.85], gap="medium")
-    with left, st.container(key="card_jobs"):
+    chart_column, jobs_column = st.columns([1.85, 1], gap="medium")
+    with jobs_column, st.container(key="card_jobs"):
         panel_title("Preparation jobs")
         chosen = []
         for job, (name, detail) in workflow.JOBS.items():
@@ -243,7 +243,23 @@ def jobs_view(area, codes, area_label):
             state.prepared_rows = workflow.prepare(source, tuple(chosen))
 
     prepared = state.get("prepared_rows")
-    with right, st.container(key="card_records"):
+    with chart_column, st.container(key="card_bench"):
+        if area == "bench":
+            bench_chart(
+                prepared if prepared is not None else source,
+                key="prepared_envelopes",
+                repeat=prepared is not None and "repeat" in chosen,
+                stage="Prepared rows" if prepared is not None else "Queried rows",
+            )
+        else:
+            panel_title("RF and pulse-width overlap", "Signal-bench example")
+            st.caption(
+                "The regional register contains roster data only. "
+                "These example ranges come from five fictional lab generators."
+            )
+            plot_pulses(bench.samples(), key="example_envelopes")
+
+    with st.container(key="card_records"):
         if prepared is None:
             panel_title("Queried dataframe", count_text(len(source), "row"))
             record_table(source)
@@ -265,9 +281,6 @@ def jobs_view(area, codes, area_label):
                 on_click="ignore",
             )
             st.caption("Gzip-compressed CSV · desktop exercise format")
-    if prepared is not None and area == "bench":
-        with st.container(key="card_bench"):
-            bench_chart(prepared, key="prepared_envelopes", repeat="repeat" in chosen)
 
 
 def main():

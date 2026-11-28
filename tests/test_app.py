@@ -39,6 +39,9 @@ def test_default_workflow_prepares_and_exports_only_the_queried_dataframe(monkey
     assert page.text_area(key="sql_germany") and not page.get("download_button")
     page.button(key="prepare_result").click().run()
     pd.testing.assert_frame_equal(page.dataframe[0].value, records)
+    example = page.get("vega_lite_chart")[0].proto
+    assert "5 channel rectangles and 3 shared areas" in example.alt
+    assert any("fictional lab generators" in item.value for item in page.caption)
     page.checkbox(key="job_echo").check().run()
     page.button(key="run_jobs").click().run()
     assert not page.exception
@@ -50,6 +53,8 @@ def test_default_workflow_prepares_and_exports_only_the_queried_dataframe(monkey
     assert shared.membership_count.tolist() == [2, 2]
     assert shared.simulated_review.tolist() == ["Check shared entry"] * 2
     assert len(page.get("download_button")) == 1
+    assert page.get("vega_lite_chart")[0].proto.data == example.data
+    assert set(workflow.BOUNDS).isdisjoint(prepared.columns)
     result = pd.read_csv(io.BytesIO(gzip.decompress(exports[-1])))
     pd.testing.assert_frame_equal(result, prepared)
     pd.testing.assert_frame_equal(page.session_state["query_rows"], records)
@@ -90,8 +95,10 @@ def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
     assert "3 channel rectangles and 2 shared areas" in chart.alt
     source = page.session_state["query_rows"].copy()
     page.button(key="prepare_result").click().run()
+    assert page.get("vega_lite_chart")[0].proto.data == chart.data
     for job in ("repeat", "pairs"):
         page.checkbox(key=f"job_{job}").check().run()
+    assert page.get("vega_lite_chart")[0].proto.alt == chart.alt
     page.button(key="run_jobs").click().run()
     frame = page.dataframe[0].value
     assert frame.emitter_id.tolist() == ["A", "B", "C"]
@@ -109,3 +116,5 @@ def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
     )
     page.button(key="nav_jobs").click().run()
     assert len(page.get("download_button")) == 1 and not page.exception
+    page.checkbox(key="job_repeat").uncheck().run()
+    assert page.get("vega_lite_chart")[0].proto.data == chart.data
