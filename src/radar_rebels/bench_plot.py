@@ -139,7 +139,7 @@ def _plot_spec(channels: list[str], colors: list[str], full_bench: pd.DataFrame)
     }
 
 
-def plot_pulses(rows: pd.DataFrame, *, key: str) -> None:
+def plot_pulses(rows: pd.DataFrame, *, key: str, repeat: bool = False) -> None:
     """Render selected channels from the saved bench against a fixed pair of axes."""
     if rows.empty:
         st.info(
@@ -148,7 +148,7 @@ def plot_pulses(rows: pd.DataFrame, *, key: str) -> None:
         return
 
     names = dict(zip(rows.key, rows.label, strict=True))
-    shared = bench.overlaps()
+    shared = bench.overlaps(repeat=repeat)
     shared = shared[shared.left_key.isin(names) & shared.right_key.isin(names)]
     items = []
     for channel in rows.itertuples(index=False):

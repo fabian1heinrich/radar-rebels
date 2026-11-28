@@ -96,7 +96,7 @@ CREATE TABLE exercise_memberships (
     FOREIGN KEY (region_id, emitter_id) REFERENCES exercise_emitters
 );
 
-INSERT INTO edition VALUES (1, 'RR-2026.11.4', '2026-11-28');
+INSERT INTO edition VALUES (1, 'RR-2026.11.5', '2026-11-28');
 
 INSERT INTO systems VALUES
     ('SA-6', 1, '2K12 Kub', 'The Polish Aviation Museum traces the Soviet Kub to the early 1960s. In 2021, the Luftwaffe described using an SA-6 inherited from East Germany’s National People’s Army for training.'),
@@ -287,5 +287,42 @@ INSERT INTO citations VALUES
     ('FI-BUK',21,'SA-11','Finnish Anti-Aircraft Museum','The BUK system in Finland',
      'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/bukinenglish/', 'Exhibit heading and Finnish service history',
      'The exhibit records the Finnish service period and names for the museum’s Buk system.', '["BUKM1","SA-11","GADFLY","ItO-96"]');
+
+-- Local register metadata for the fictional regional exercise records.
+CREATE TABLE exercise_record_details (
+    region_id TEXT NOT NULL,
+    emitter_id TEXT NOT NULL,
+    source_batch TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    PRIMARY KEY (region_id, emitter_id),
+    FOREIGN KEY (region_id, emitter_id) REFERENCES exercise_emitters
+);
+INSERT INTO exercise_record_details
+SELECT region_id, emitter_id,
+       CASE WHEN schematic_slot IN (3, 4) THEN 'Cross-list update' ELSE 'Initial register' END,
+       CASE WHEN schematic_slot IN (3, 4) THEN 2 ELSE 1 END
+FROM exercise_emitters;
+
+-- Second tabletop recording. Both the generator windows and the single
+-- annotated intersection are authored fixtures for the replay job.
+CREATE TABLE bench_repeat_samples (
+    key TEXT PRIMARY KEY NOT NULL REFERENCES bench_samples(key),
+    rf_min_mhz REAL NOT NULL CHECK (rf_min_mhz > 0),
+    rf_max_mhz REAL NOT NULL CHECK (rf_max_mhz > rf_min_mhz),
+    width_min_us REAL NOT NULL CHECK (width_min_us > 0),
+    width_max_us REAL NOT NULL CHECK (width_max_us > width_min_us)
+);
+INSERT INTO bench_repeat_samples VALUES
+    ('A', 0.30, 0.50, 100, 165), ('B', 0.45, 0.75, 140, 230),
+    ('C', 0.84, 0.89, 230, 275), ('D', 0.98, 1.10, 145, 190),
+    ('E', 1.35, 1.50, 70, 115);
+CREATE TABLE bench_repeat_overlaps (
+    left_key TEXT NOT NULL REFERENCES bench_repeat_samples(key),
+    right_key TEXT NOT NULL REFERENCES bench_repeat_samples(key) CHECK (right_key > left_key),
+    rf_min_mhz REAL NOT NULL, rf_max_mhz REAL NOT NULL CHECK (rf_max_mhz > rf_min_mhz),
+    width_min_us REAL NOT NULL, width_max_us REAL NOT NULL CHECK (width_max_us > width_min_us),
+    PRIMARY KEY (left_key, right_key)
+);
+INSERT INTO bench_repeat_overlaps VALUES ('A', 'B', 0.45, 0.50, 140, 165);
 
 COMMIT;

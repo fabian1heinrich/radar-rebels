@@ -33,59 +33,58 @@ def submit(page, area, sql, mode):
     assert not page.exception
 
 
-def test_lab_and_regional_sql_drive_the_same_visible_result_and_restore():
+def test_sql_edits_flow_into_preparation_and_leave_the_expected_eob_intact():
     page = AppTest.from_file(app.__file__).run()
     page.selectbox(key="atlas_area").set_value("bench").run()
     page.button_group(key="atlas_lists_bench").set_value(["LAB-A"]).run()
-    assert page.dataframe[0].value["Emitter ID"].tolist() == ["A", "B", "C"]
+    page.button(key="open_query").click().run()
     submit(
         page,
         "bench",
         "SELECT * FROM emitters WHERE emitter_id IN ('A','B')",
         "Replace list",
     )
-    assert page.dataframe[0].value.Name.tolist() == ["Copper", "Cobalt"]
+    assert page.dataframe[0].value.label.tolist() == ["Copper", "Cobalt"]
     assert (
         "2 channel rectangles and 1 shared area"
         in page.get("vega_lite_chart")[0].proto.alt
     )
     submit(page, "bench", "SELECT * FROM emitters WHERE label='Jade'", "Add to list")
-    assert page.dataframe[0].value["Emitter ID"].tolist() == ["A", "B", "C"]
+    assert page.dataframe[0].value.emitter_id.tolist() == ["A", "B", "C", "C"]
     assert (
         "3 channel rectangles and 2 shared areas"
         in page.get("vega_lite_chart")[0].proto.alt
     )
-    submit(page, "bench", "SELECT emitter_id FROM emitters WHERE 0", "Replace list")
-    assert not page.get("vega_lite_chart")
-    assert not page.dataframe
+    page.button(key="prepare_result").click().run()
+    page.button(key="run_jobs").click().run()
+    assert page.dataframe[0].value.emitter_id.tolist() == ["A", "B", "C"]
+    page.button(key="nav_query").click().run()
     submit(page, "bench", "invalid SQL", "Replace list")
-    assert page.error and not page.dataframe
-    page.button(key="restore_bench").click().run()
-    assert page.dataframe[0].value.Name.tolist() == ["Copper", "Cobalt", "Jade"]
-
+    assert page.error and "prepared_rows" in page.session_state
+    submit(page, "bench", "SELECT emitter_id FROM emitters WHERE 0", "Replace list")
+    assert not page.get("vega_lite_chart") and not page.dataframe
+    assert (
+        page.button(key="nav_jobs").disabled
+        and "prepared_rows" not in page.session_state
+    )
+    page.button(key="restore_query").click().run()
+    assert page.dataframe[0].value.emitter_id.tolist() == ["A", "B", "C"]
+    page.button(key="nav_scope").click().run()
     page.selectbox(key="atlas_area").set_value("romania").run()
     page.button_group(key="atlas_lists_romania").set_value([]).run()
-    submit(page, "romania", "SELECT DISTINCT emitter_id FROM emitters", "Replace list")
-    assert len(page.dataframe[0].value) == 6
-    page.button_group(key="atlas_lists_romania").set_value(["RO-A"]).run()
-    assert len(page.dataframe[0].value) == 4
+    page.button(key="open_query").click().run()
+    assert page.button(key="nav_jobs").disabled
     submit(
         page,
         "romania",
-        "SELECT * FROM emitters WHERE emitter_id='RO-06'",
-        "Add to list",
+        "SELECT DISTINCT emitter_id FROM emitters ORDER BY emitter_id DESC",
+        "Replace list",
     )
-    assert page.dataframe[0].value["Emitter ID"].tolist() == [
-        "RO-01",
-        "RO-02",
-        "RO-03",
-        "RO-04",
-        "RO-06",
+    assert page.dataframe[0].value.emitter_id.drop_duplicates().tolist() == [
+        f"RO-{i:02d}" for i in range(6, 0, -1)
     ]
-    markup = next(
-        n.proto.body for n in page.get("html") if "data-emitter-id=" in n.proto.body
-    )
-    assert (
-        'data-emitter-id="RO-06"' in markup and 'data-emitter-id="RO-05"' not in markup
-    )
-    assert not page.get("vega_lite_chart")
+    page.button(key="nav_scope").click().run()
+    assert not page.dataframe and not page.text_area
+    page.button(key="open_query").click().run()
+    assert not page.dataframe and "Custom SQL" != page.session_state["query_origin"]
+    assert not page.exception

@@ -1,32 +1,25 @@
 # radar-rebels
 
-An offline Streamlit workspace for exercise EOBs and desktop electronic warfare reference libraries. **EOB workspace** brings the exercise area, prepared EOBs, custom SQL, result list and visualization onto one screen.
+An offline Streamlit proof of concept for an electronic warfare mission-data exercise. A selected EOB supplies the expected emitter IDs. The local query returns a dataframe, jobs prepare those rows, and the download contains the prepared dataframe.
 
-## Select and query an exercise
+## Run an exercise
 
-The workspace opens on Germany with both EOBs selected. Choose **Signal bench (lab)** to see RF carrier frequency against pulse width for the fictional generator channels returned by the query. Choose Germany, the Kaliningrad border region, Romania or the Baltic–Russian border region to see the queried fictional emitters on the corresponding local map. Geographical exercises contain identifiers, names, memberships and illustrative marker positions. The lab exercise has two prepared lists and five fictional generator channels.
+1. Open **EOB scope**. Choose Germany, the Kaliningrad border region, Romania, the Baltic–Russian border region or **Signal bench (lab)**. Select one or more EOBs. The regional map and expected emitter list show the selection.
+2. Select **Query emitter database**. The app fetches the selected EOB memberships from its bundled SQLite register. Each row carries the emitter ID, name, EOB and either the regional register metadata or the lab measurements. The bench query also displays RF carrier frequency against pulse width.
+3. Select **Prepare these records**. Choose jobs and run them. With both German EOBs selected, merging the eight source rows produces six emitters and preserves the two shared memberships. Clearing all jobs lets you pass the source rows through. **Echo Prism** simulates a membership review.
+4. Inspect the prepared dataframe and select **Download exercise file**. The desktop file is the previewed data as gzip-compressed UTF-8 CSV. It opens directly with `pandas.read_csv("radar-rebels-germany-exercise.csv.gz")`.
 
-| Exercise area | Prepared lists |
-| --- | --- |
-| Signal bench | LAB-A Timing bench and LAB-B Envelope bench |
-| Germany | DE-A Linden and DE-B Oak |
-| Kaliningrad border region | KG-A Amber and KG-B Glass |
-| Romania | RO-A Willow and RO-B Reed |
-| Baltic–Russian border region | BA-A Birch and BA-B Alder |
+On the signal bench, **Replay bench measurements** loads a second, authored set of generator readings for the queried IDs. With all five channels selected, the first run has three marked intersections and the repeat has one. The prepared chart keeps the original axis scales.
 
-Changing the selected EOBs immediately queries their members. Shared emitters appear once. In a regional area, two selected lists produce six markers. In the lab, Timing bench alone returns Copper, Cobalt and Jade. Both rosters together return all five channels. The chart reads the saved pulse envelopes for those IDs and uses the same axis scales for every selection.
+## Use SQL in the query step
 
-## Use a custom SQL query
-
-Expand **Custom SQL query**. Each exercise has its own read-only table named `emitters`, with columns `emitter_id`, `label` and `eob_id`. Each row represents one list membership. SQL can select any emitter in the current exercise, including one outside the selected EOBs. Return a column named `emitter_id`.
-
-For a complete manual list, choose **Replace list** and run the prefilled query.
+Open **Custom SQL query** on the **Emitter query** screen. The read-only table `emitters(emitter_id, label, eob_id)` contains all memberships in the current exercise area. To fetch the complete list manually, choose **Replace list** and run the prefilled query.
 
 ```sql
 SELECT DISTINCT emitter_id FROM emitters ORDER BY emitter_id;
 ```
 
-For a two-channel lab example, use **Replace list** with the first query. Then use **Add to list** with the second. The chart changes from one shared area to two, and the register changes from two rows to three.
+For a lab example, replace the result with Copper and Cobalt, then choose **Add to list** and query Jade.
 
 ```sql
 SELECT emitter_id FROM emitters WHERE label IN ('Copper', 'Cobalt');
@@ -36,13 +29,9 @@ SELECT emitter_id FROM emitters WHERE label IN ('Copper', 'Cobalt');
 SELECT emitter_id FROM emitters WHERE label = 'Jade';
 ```
 
-**Restore EOB list** goes back to the prepared selection. Each exercise retains its current result as you navigate. Failed queries preserve the last successful list. All SQL runs against an in-memory copy of the current roster, using the saved [SQLite database](src/radar_rebels/assets/reference.sqlite) as its source. Both the [seed](src/radar_rebels/assets/reference.sql) and [regional maps](src/radar_rebels/assets/regions/) are bundled.
+SQL selects emitter IDs. Replace retrieves their memberships in the area. Add appends the memberships of new IDs. **Restore EOB query** fetches the records from the selected EOBs again. Changing scope clears the query and its preparation. Changing the query rows or selected jobs clears the previous download.
 
-## Build a historical reference library
-
-Open **Historical catalogue**, choose reading lists and select **Query public catalogue**. The default selection includes six Soviet-designed SAM systems. **Build from source** exports the published entries directly. **Choose library jobs** lets you consolidate aliases, flag single-source records, summarize names per publication and simulate an editorial review. With all six systems, alias consolidation takes 27 source-name occurrences to 18 index entries. The compiled database preserves each original spelling and source.
-
-The **Museum collection** adds SA-2 Dvina, SA-3 Pechora and SA-13 Strela-10. For example, the Polish Aviation Museum dates Dvina’s introduction in Poland to 1963, Finland’s Anti-Aircraft Museum documents the Finnish name *ItO-79*, and the Czech Ministry of Defence identifies the Strela-10M variant as SA-13 Gopher. [Polish Aviation Museum](https://muzeumlotnictwa.pl/en/eksponaty/sa-75-dzwina-nato-sa-2-guideline-2/) · [Finnish Anti-Aircraft Museum](https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/pechoramissile/) · [Czech Ministry of Defence](https://www.mo.gov.cz/images/id_7001_8000/7420/crapa-en.pdf)
+The [source database](src/radar_rebels/assets/reference.sqlite), its [reproducible seed](src/radar_rebels/assets/reference.sql), regional maps and both fictional bench runs ship with the app. The database also retains the previously collected public historical references.
 
 ## Offline deployment
 

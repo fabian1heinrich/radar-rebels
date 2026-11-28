@@ -1,117 +1,80 @@
-"""Build and inspect a public electronic warfare reference library."""
-
-import hashlib
-import sqlite3
-from contextlib import closing
+"""EOB selection, local exercise database query and dataframe preparation."""
 
 import pandas as pd
 import streamlit as st
 
-from radar_rebels import library
+from radar_rebels import workflow
+from radar_rebels.bench_plot import plot_pulses
 from radar_rebels.eob_atlas_view import atlas_view
-from radar_rebels.presentation import (
-    ROOT,
-    briefing_notes,
-    metrics,
-    page_heading,
-    panel_title,
-    reference_table,
-)
+from radar_rebels.presentation import ROOT, page_heading, panel_title
+from radar_rebels.roster_query import RosterQueryError, select_ids
 
 NAVIGATION = {
-    "scope": ("EOB workspace", "map"),
-    "catalogue": ("Historical catalogue", "database"),
-    "jobs": ("Prepare records", "tune"),
-    "library": ("Built library", "library_books"),
+    "scope": ("EOB scope", "map"),
+    "query": ("Emitter query", "database"),
+    "jobs": ("Prepare & export", "tune"),
+}
+ALL_EMITTERS = "SELECT DISTINCT emitter_id\nFROM emitters\nORDER BY emitter_id"
+COLUMN_NAMES = {
+    "emitter_id": "Emitter ID",
+    "label": "Name",
+    "eob": "EOB",
+    "source_batch": "Register batch",
+    "revision": "Revision",
+    "rf_min_mhz": "RF min (MHz)",
+    "rf_max_mhz": "RF max (MHz)",
+    "width_min_us": "Pulse min (µs)",
+    "width_max_us": "Pulse max (µs)",
+    "membership_count": "Memberships",
+    "shared_entry": "Shared entry",
+    "bench_overlap_with": "Shared range with",
+    "simulated_review": "Simulated review",
 }
 
 
-def go(view: str) -> None:
+def count_text(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def go(view):
+    st.session_state.view = view
+
+
+def clear_preparation():
+    st.session_state.pop("prepared_rows", None)
+
+
+def use_eob_result(area, codes):
+    scoped = workflow.roster(area, codes)
+    replace_result(workflow.query_records(area, scoped), "EOB selection")
+
+
+def open_eob_query(area, codes):
+    use_eob_result(area, codes)
+    go("query")
+
+
+def replace_result(rows, origin):
     state = st.session_state
-    if view not in NAVIGATION:
-        view = "scope"
-    if view in {"jobs", "library"} and "records" not in state:
-        view = "catalogue"
-    elif view == "library" and "artifact" not in state:
-        view = "jobs"
-    state.view = view
+    if "query_rows" not in state or not state.query_rows.equals(rows):
+        clear_preparation()
+    state.query_rows = rows
+    state.query_origin = origin
 
 
-def select_pack() -> None:
+def sidebar():
     state = st.session_state
-    packs = tuple(p for p in library.PACKS if state.get(f"pack_{p}", p in state.packs))
-    if packs == state.packs:
-        return
-    state.packs = packs
-    for key in ("records", "prepared", "artifact"):
-        state.pop(key, None)
-
-
-def select_job() -> None:
-    state = st.session_state
-    jobs = tuple(j for j in library.JOBS if state.get(f"job_{j}", j in state.jobs))
-    if jobs == state.jobs:
-        return
-    state.jobs = jobs
-    state.pop("prepared", None)
-    state.pop("artifact", None)
-
-
-def query_catalogue() -> None:
-    state = st.session_state
-    select_pack()
-    if not state.packs:
-        go("catalogue")
-        return
-    state.records = library.query(state.packs)
-    state.pop("prepared", None)
-    state.pop("artifact", None)
-    go("catalogue")
-
-
-def prepare_records() -> None:
-    state = st.session_state
-    if "records" not in state:
-        go("catalogue")
-        return
-    select_job()
-    state.prepared = library.prepare(state.records, state.jobs)
-    state.pop("artifact", None)
-
-
-def build_library(*, from_source: bool = False) -> None:
-    state = st.session_state
-    if "records" not in state or (not from_source and "prepared" not in state):
-        go("jobs")
-        return
-    jobs = () if from_source else state.jobs
-    prepared = library.prepare(state.records, jobs) if from_source else state.prepared
-    blob = library.export_library(state.packs, jobs, prepared)
-    metadata = library.verify_library(blob, state.packs, jobs)
-    state.jobs = jobs
-    state.prepared = prepared
-    state.artifact = (blob, metadata)
-    go("library")
-
-
-def sidebar() -> None:
-    state = st.session_state
-    requirements = {
-        "scope": "",
-        "catalogue": "",
-        "jobs": "" if "records" in state else "Query the catalogue to prepare records.",
-        "library": ""
-        if "artifact" in state
-        else "Build the library to inspect and download it.",
-    }
     with st.sidebar:
         st.html(
             '<div class="brand"><img src="app/static/mark.svg" width="42" height="42" alt="">'
-            "<div><strong>radar-rebels</strong><span>EW reference libraries</span></div></div>"
+            "<div><strong>radar-rebels</strong><span>EW mission data exercise</span></div></div>"
         )
         with st.container(key="workflow_navigation", gap="xxsmall"):
-            st.html('<p class="rail-label">Workspace</p>')
+            st.html('<p class="rail-label">Workflow</p>')
             for view, (name, icon) in NAVIGATION.items():
+                blocked = view == "jobs" and (
+                    "query_rows" not in state or state.query_rows.empty
+                )
                 st.button(
                     name,
                     icon=f":material/{icon}:",
@@ -120,249 +83,225 @@ def sidebar() -> None:
                     type="primary" if state.view == view else "tertiary",
                     on_click=go,
                     args=(view,),
-                    disabled=bool(requirements[view]),
-                    help=requirements[view] or None,
+                    disabled=blocked,
+                    help="Query at least one exercise record first."
+                    if blocked
+                    else None,
                 )
         with st.container(key="rail_source"):
             st.html(
-                '<div class="rail-library"><span class="rail-label">Local collection</span>'
-                f"<strong>Radars and SAM systems</strong><code>{library.SOURCE_EDITION}</code></div>"
+                '<div class="rail-library"><span class="rail-label">Data source</span>'
+                "<strong>Exercise emitter register</strong><code>FICTIONAL RECORDS</code></div>"
             )
 
 
-def reading_lists() -> None:
+def sql_editor(area, codes, names):
     state = st.session_state
-    with st.expander("Historical reading lists", expanded="records" not in state):
-        for pack, name in library.PACKS.items():
-            st.checkbox(
-                f"**{name}**  \n{library.PACK_CODES[pack]} · {' / '.join(library.PACK_SYSTEMS[pack])}",
-                key=f"pack_{pack}",
-                value=pack in state.packs,
-                on_change=select_pack,
-                width="stretch",
-            )
-        st.button(
-            "Query public catalogue",
-            key="query_catalogue",
-            icon=":material/database:",
-            type="primary",
-            width="stretch",
-            disabled=not state.packs,
-            on_click=query_catalogue,
-        )
-        if not state.packs:
-            st.caption("Select a reading list to query its systems.")
-
-
-def catalogue_view() -> None:
-    state = st.session_state
-    page_heading(
-        "Historical catalogue",
-        "Explore published system designations, museum holdings and service history.",
-    )
-    reading_lists()
-    if "records" not in state:
-        briefing_notes()
-        return
-    records = state.records
-    left, right = st.columns([1.8, 1], gap="medium")
-    with left, st.container(key="card_identities"):
-        panel_title("System identities", f"{len(records)} records")
-        reference_table(records, source=True)
-    with right, st.container(key="card_receipt"):
-        panel_title("Library scope")
-        st.markdown("**Selected reading lists**")
-        st.write(" · ".join(library.PACKS[p] for p in state.packs))
+    with st.expander("Custom SQL query", icon=":material/code:"):
         st.caption(
-            "Prepare the name index and review source coverage, or build an edition directly from the published entries."
+            "Query emitters(emitter_id, label, eob_id) across this exercise area. "
+            "Return emitter_id to fetch its memberships. Replace loads all matches. Add loads only new IDs."
         )
-        st.button(
-            "Choose library jobs",
-            type="primary",
-            width="stretch",
-            icon=":material/tune:",
-            on_click=go,
-            args=("jobs",),
-        )
-        st.button(
-            "Build from source",
-            width="stretch",
-            icon=":material/library_books:",
-            on_click=build_library,
-            kwargs={"from_source": True},
-        )
-
-
-def jobs_view() -> None:
-    state = st.session_state
-    source = state.records
-    prepared = state.get("prepared")
-    page_heading(
-        "Prepare library records",
-        "Review the name index and provenance before building a library edition.",
-    )
-    left, right = st.columns([1, 1.5], gap="medium")
-    with left, st.container(key="card_jobs", gap="small"):
-        panel_title("Library jobs")
-        for job, name in library.JOBS.items():
-            st.checkbox(
-                f"**{name}**  \n{library.JOB_DETAILS[job]}",
-                key=f"job_{job}",
-                value=job in state.jobs,
-                on_change=select_job,
-                width="stretch",
+        with st.form(f"query_form_{area}"):
+            sql = st.text_area(
+                "SQL",
+                value=ALL_EMITTERS,
+                key=f"sql_{area}",
+                height=104,
+                max_chars=6000,
+                persist_state="session",
             )
-        st.button(
-            "Run library jobs" if state.jobs else "Use source records",
-            type="primary",
-            width="stretch",
-            icon=":material/play_arrow:",
-            on_click=prepare_records,
-        )
-        if prepared is not None:
+            mode = st.radio(
+                "Apply results",
+                ("Replace list", "Add to list"),
+                horizontal=True,
+                key=f"sql_mode_{area}",
+            )
+            run = st.form_submit_button("Run SQL", icon=":material/play_arrow:")
+        if run:
+            complete = workflow.roster(area, names)
+            try:
+                found = select_ids(sql, complete)
+            except RosterQueryError as error:
+                st.error(str(error))
+            else:
+                if mode == "Add to list":
+                    existing = set(state.query_rows.emitter_id)
+                    fetch = [key for key in found if key not in existing]
+                else:
+                    fetch = list(found)
+                if fetch or mode == "Replace list":
+                    selected = complete.set_index("emitter_id", drop=False).loc[fetch]
+                    rows = workflow.query_records(area, selected.reset_index(drop=True))
+                    if mode == "Add to list":
+                        rows = pd.concat([state.query_rows, rows], ignore_index=True)
+                    replace_result(rows, "Custom SQL")
+                st.success(f"Matched {count_text(len(found), 'distinct emitter ID')}.")
+        if state.query_origin == "Custom SQL":
             st.button(
-                "Build SQLite library",
-                width="stretch",
-                icon=":material/library_books:",
-                on_click=build_library,
+                "Restore EOB query",
+                key="restore_query",
+                on_click=use_eob_result,
+                args=(area, codes),
             )
+
+
+def record_table(rows):
+    st.dataframe(
+        rows,
+        column_config=COLUMN_NAMES,
+        hide_index=True,
+        width="stretch",
+        height="content",
+    )
+
+
+def bench_chart(rows, *, key, repeat=False):
+    panel_title("RF and pulse-width overlap")
+    st.caption(
+        "Fictional generator measurements · "
+        + ("repeat run" if repeat else "initial run")
+    )
+    channels = rows.drop_duplicates("emitter_id")[
+        ["emitter_id", "label", *workflow.BOUNDS]
+    ]
+    plot_pulses(channels.rename(columns={"emitter_id": "key"}), key=key, repeat=repeat)
+
+
+def query_view(area, codes, names, area_label):
+    state = st.session_state
+    page_heading(
+        "Emitter query",
+        "Fetch the records for your EOBs or select emitters with SQL.",
+        section="Mission data exercise",
+    )
+    st.caption(f"{area_label} · " + (" / ".join(codes) if codes else "No EOB selected"))
+    sql_editor(area, codes, names)
+    rows = state.query_rows
+    with st.container(key="card_query"):
+        panel_title("Query result", state.query_origin)
+        if rows.empty:
+            st.info(
+                "The query returned no rows. Change the EOB selection or run a custom SQL query."
+            )
+        else:
+            st.caption(
+                f"{count_text(rows.emitter_id.nunique(), 'distinct emitter')} · "
+                f"{count_text(len(rows), 'membership row')}"
+            )
+            record_table(rows)
+            st.button(
+                "Prepare these records",
+                key="prepare_result",
+                type="primary",
+                icon=":material/arrow_forward:",
+                on_click=go,
+                args=("jobs",),
+            )
+    if area != "bench":
+        st.caption(
+            "Choose Signal bench (lab) in EOB scope to explore RF and pulse-width measurements."
+        )
+    if area == "bench" and not rows.empty:
+        with st.container(key="card_bench"):
+            bench_chart(rows, key="query_envelopes")
+
+
+def jobs_view(area, codes, area_label):
+    state = st.session_state
+    source = state.query_rows
+    page_heading(
+        "Prepare & export",
+        "Run jobs on the queried dataframe and download the resulting rows.",
+        section="Mission data exercise",
+    )
+    st.caption(
+        f"{area_label} · {' / '.join(codes) or 'No EOB selected'} · {state.query_origin}"
+    )
+    left, right = st.columns([1, 1.85], gap="medium")
+    with left, st.container(key="card_jobs"):
+        panel_title("Preparation jobs")
+        chosen = []
+        for job, (name, detail) in workflow.JOBS.items():
+            if area != "bench" and job in {"repeat", "pairs"}:
+                continue
+            if st.checkbox(
+                f"**{name}**  \n{detail}",
+                value=job in {"merge", "counts"},
+                key=f"job_{job}",
+                on_change=clear_preparation,
+                persist_state="session",
+            ):
+                chosen.append(job)
+        if st.button(
+            "Run selected jobs" if chosen else "Use queried rows",
+            key="run_jobs",
+            type="primary",
+            icon=":material/play_arrow:",
+            width="stretch",
+        ):
+            state.prepared_rows = workflow.prepare(source, tuple(chosen))
+
+    prepared = state.get("prepared_rows")
     with right, st.container(key="card_records"):
         if prepared is None:
-            panel_title("Selected system records")
-            reference_table(source)
+            panel_title("Queried dataframe", count_text(len(source), "row"))
+            record_table(source)
         else:
-            panel_title("Prepared system records")
-            before = sum(map(len, source.aliases))
-            after = sum(map(len, prepared.aliases))
+            panel_title("Prepared dataframe")
             st.caption(
-                f"{before} original name entries · {after} prepared index entries"
+                f"{count_text(len(source), 'source row')} → {count_text(len(prepared), 'prepared row')} · "
+                f"{count_text(prepared.emitter_id.nunique(), 'distinct emitter')}"
             )
-            reference_table(prepared, state.jobs)
-
-
-def search_library(blob: bytes, term: str) -> pd.DataFrame:
-    """Look up names in the database generated by this session."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.deserialize(blob)
-        db.execute("PRAGMA query_only=ON")
-        entries = pd.read_sql_query(
-            "SELECT system_id, name, aliases, context FROM system_index ORDER BY length(system_id), system_id",
-            db,
-        )
-
-    def search_key(value: str) -> str:
-        return "".join(char for char in value.casefold() if char.isalnum())
-
-    needle = search_key(term)
-    if term.strip():
-        matching = [
-            bool(needle)
-            and any(
-                needle in search_key(label)
-                for label in (row.system_id, row.name, *row.aliases.split(" · "))
+            record_table(prepared)
+            st.download_button(
+                "Download exercise file",
+                data=workflow.download_bytes(prepared),
+                file_name=f"radar-rebels-{area}-exercise.csv.gz",
+                mime="application/gzip",
+                key="download_rows",
+                type="primary",
+                icon=":material/download:",
+                on_click="ignore",
             )
-            for row in entries.itertuples(index=False)
-        ]
-        entries = entries.loc[matching]
-    return entries.rename(
-        columns={
-            "system_id": "Designation",
-            "name": "System",
-            "aliases": "Indexed names",
-            "context": "Historical context",
-        }
-    )
+            st.caption("Gzip-compressed CSV · desktop exercise format")
+    if prepared is not None and area == "bench":
+        with st.container(key="card_bench"):
+            bench_chart(prepared, key="prepared_envelopes", repeat="repeat" in chosen)
 
 
-def library_view() -> None:
-    state = st.session_state
-    blob, manifest = state.artifact
-    digest = hashlib.sha256(blob).hexdigest()
-    filename = f"radar-rebels-{digest[:10]}.sqlite"
-    page_heading(
-        "Built reference library",
-        "Search the compiled edition or download it for use in an offline SQLite reader.",
-    )
-    metrics(
-        [
-            ("Systems", str(manifest["system_count"]), "in this edition"),
-            ("Indexed names", str(manifest["alias_count"]), "catalogue entries"),
-            ("Reading lists", str(len(state.packs)), "selected for this build"),
-        ]
-    )
-    left, right = st.columns([1.5, 1], gap="medium")
-    with left, st.container(key="card_download"):
-        panel_title("Download library", f"{len(blob):,} bytes")
-        st.html(
-            f'<div class="file-summary"><span class="file-type">DB</span><div><strong>{filename}</strong>'
-            "<small>Verified SQLite database</small></div></div>"
-        )
-        st.download_button(
-            "Download SQLite library",
-            data=blob,
-            file_name=filename,
-            mime="application/vnd.sqlite3",
-            key="download",
-            icon=":material/download:",
-            type="primary",
-            on_click="ignore",
-        )
-        with st.expander("File checksum"):
-            st.caption("SHA-256 of the complete database")
-            st.code(digest, language=None, wrap_lines=True)
-    with right, st.container(key="card_manifest"):
-        panel_title("Edition details")
-        st.markdown("**Reading lists**")
-        st.write(", ".join(library.PACKS[p] for p in state.packs))
-        st.markdown("**Jobs applied**")
-        st.write(" · ".join(library.JOBS[j] for j in state.jobs) or "Source records")
-    with st.container(key="card_search"):
-        panel_title("Search this library")
-        term = st.text_input(
-            "System name or designation",
-            placeholder="e.g. Osa, SA-6 or S-300V",
-            key="inventory_search",
-        )
-        matches = search_library(blob, term)
-        if matches.empty:
-            st.info("No system in this edition matches that name.")
-        else:
-            st.dataframe(
-                matches[["Designation", "System", "Indexed names"]],
-                hide_index=True,
-                width="stretch",
-            )
-            names = dict(zip(matches.Designation, matches.System, strict=True))
-            selected = st.selectbox(
-                "Inspect an entry",
-                list(names),
-                format_func=lambda code: f"{code} · {names[code]}",
-            )
-            record = matches.loc[matches.Designation == selected].iloc[0]
-            st.write(record["Historical context"])
-        st.caption("Search results are read from the compiled database.")
-
-
-def main() -> None:
+def main():
     st.set_page_config(
-        page_title="radar-rebels · EW reference library",
+        page_title="radar-rebels · EW mission data exercise",
         page_icon=str(ROOT / "static/mark.svg"),
         layout="wide",
         initial_sidebar_state=248,
     )
     state = st.session_state
-    state.setdefault("view", "scope")
-    state.setdefault("packs", ("NORTH", "RHINE", "MUSEUM"))
-    state.setdefault("jobs", ("aliases", "citations"))
-    go(state.view)
+    areas = workflow.areas()
+    area = state.get("atlas_area", "germany")
+    names = workflow.lists(area)
+    codes = tuple(state.get(f"atlas_lists_{area}", list(names)))
+    scope = (area, codes)
+    if state.get("exercise_scope") != scope:
+        state.exercise_scope = scope
+        state.pop("query_rows", None)
+        clear_preparation()
+    if state.get("view") not in NAVIGATION:
+        state.view = "scope"
+    if state.view == "jobs" and ("query_rows" not in state or state.query_rows.empty):
+        state.view = "query"
+    if state.view == "query" and "query_rows" not in state:
+        use_eob_result(area, codes)
+
     st.html(ROOT / "style.css")
+    if state.view == "scope":
+        atlas_view(areas, area, names, open_eob_query)
+    elif state.view == "query":
+        query_view(area, codes, names, areas[area])
+    else:
+        jobs_view(area, codes, areas[area])
     sidebar()
-    {
-        "scope": atlas_view,
-        "catalogue": catalogue_view,
-        "jobs": jobs_view,
-        "library": library_view,
-    }[state.view]()
 
 
 if __name__ == "__main__":

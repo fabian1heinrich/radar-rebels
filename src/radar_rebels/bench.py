@@ -1,26 +1,33 @@
-"""Fictional pulse-generator examples for the electronics measurement chart."""
+"""Saved fictional pulse-generator runs for the tabletop electronics exercise."""
+
+import json
 
 import pandas as pd
 
 from radar_rebels.database import open_reference
 
 
-def samples() -> pd.DataFrame:
-    """Read the five labelled generator envelopes in bench-channel order."""
+def samples(keys=None, *, repeat: bool = False) -> pd.DataFrame:
     with open_reference() as db:
+        table = "bench_repeat_samples" if repeat else "bench_samples"
+        keys_json = None if keys is None else json.dumps(list(keys))
         return pd.read_sql_query(
-            """SELECT key, label, rf_min_mhz, rf_max_mhz, width_min_us, width_max_us
-               FROM bench_samples ORDER BY key""",
+            f"""SELECT s.key, s.label, r.rf_min_mhz, r.rf_max_mhz, r.width_min_us, r.width_max_us
+                FROM bench_samples s JOIN {table} r USING (key)
+                WHERE ? IS NULL OR s.key IN (SELECT value FROM json_each(?))
+                ORDER BY s.key""",
             db,
+            params=(keys_json, keys_json),
         )
 
 
-def overlaps() -> pd.DataFrame:
-    """Read the authored overlap annotations for the five example channels."""
+def overlaps(*, repeat: bool = False) -> pd.DataFrame:
+    """The two saved runs each have their own hand-authored chart annotations."""
     with open_reference() as db:
+        table = "bench_repeat_overlaps" if repeat else "bench_overlaps"
         return pd.read_sql_query(
-            """SELECT left_key, right_key, rf_min_mhz, rf_max_mhz, width_min_us, width_max_us
-               FROM bench_overlaps ORDER BY left_key, right_key""",
+            f"""SELECT left_key, right_key, rf_min_mhz, rf_max_mhz, width_min_us, width_max_us
+                FROM {table} ORDER BY left_key, right_key""",
             db,
         )
 
@@ -32,13 +39,16 @@ def rosters() -> dict[str, str]:
         )
 
 
-def emitters() -> pd.DataFrame:
+def emitters(eobs=None) -> pd.DataFrame:
+    chosen = list(rosters() if eobs is None else eobs)
     with open_reference() as db:
         rows = pd.read_sql_query(
             """SELECT s.key AS emitter_id, s.label, m.eob_id
                FROM bench_samples s JOIN bench_memberships m ON m.channel=s.key
+               WHERE m.eob_id IN (SELECT value FROM json_each(?))
                ORDER BY s.key, m.eob_id""",
             db,
+            params=(json.dumps(chosen),),
         )
     return rows.groupby(["emitter_id", "label"], sort=False, as_index=False).agg(
         eob_ids=("eob_id", tuple)

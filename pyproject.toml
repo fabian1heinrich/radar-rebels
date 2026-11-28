@@ -1,7 +1,7 @@
 [project]
 name = "radar-rebels"
 version = "0.1.0"
-description = "An offline builder for source-attributed electronic warfare reference libraries."
+description = "An offline electronic warfare exercise with EOB selection, dataframe queries and preparation."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

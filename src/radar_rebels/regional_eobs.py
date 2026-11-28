@@ -49,3 +49,14 @@ def emitters(region_id: str, eob_ids: Iterable[str]) -> pd.DataFrame:
     return rows.groupby(
         ["emitter_id", "label", "slot"], sort=False, as_index=False
     ).agg(eob_ids=("eob_id", tuple))
+
+
+def record_details(region_id: str, ids: Iterable[str]) -> pd.DataFrame:
+    """Read the local register metadata for the IDs returned by an exercise query."""
+    with open_reference() as db:
+        return pd.read_sql_query(
+            """SELECT emitter_id, source_batch, revision FROM exercise_record_details
+               WHERE region_id = ? AND emitter_id IN (SELECT value FROM json_each(?))""",
+            db,
+            params=(region_id, json.dumps(list(ids))),
+        )

@@ -26,8 +26,12 @@ def test_saved_database_rebuilds_from_seed_and_opens_read_only():
             saved.execute("UPDATE bench_samples SET label = 'test' WHERE key = 'A'")
 
 
-def test_five_bench_channels_have_three_authored_intersections_and_an_isolated_channel():
-    samples = bench.samples().set_index("key")
+@pytest.mark.parametrize(
+    ("repeat", "pairs"),
+    [(False, [("A", "B"), ("B", "C"), ("C", "D")]), (True, [("A", "B")])],
+)
+def test_generator_runs_have_matching_intersection_annotations(repeat, pairs):
+    samples = bench.samples(repeat=repeat).set_index("key")
     assert samples.label.to_dict() == {
         "A": "Copper",
         "B": "Cobalt",
@@ -35,8 +39,8 @@ def test_five_bench_channels_have_three_authored_intersections_and_an_isolated_c
         "D": "Violet",
         "E": "Quartz",
     }
-    marked = bench.overlaps().set_index(["left_key", "right_key"])
-    assert list(marked.index) == [("A", "B"), ("B", "C"), ("C", "D")]
+    marked = bench.overlaps(repeat=repeat).set_index(["left_key", "right_key"])
+    assert list(marked.index) == pairs
     for (left, right), annotation in marked.iterrows():
         pair = samples.loc[[left, right]]
         assert tuple(annotation) == (

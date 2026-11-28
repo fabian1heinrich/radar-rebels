@@ -1,6 +1,6 @@
 # Run radar-rebels offline
 
-The offline workspace builds a portable SQLite reference library from public historical records on radars and surface-to-air systems. The image includes the populated reference.sqlite database. The RF bench reads the five fictional generator channels from that file. The EOB workspace reads its regional and lab rosters from the same database. Manual SQL selections run against a local in-memory copy of the chosen roster. All four regional SVG maps, the fonts and the chart renderer are packaged with the image and served locally.
+The image includes the read-only exercise emitter database, the initial and repeat lab measurements, all regional maps, fonts and the chart renderer. Queries and preparation run locally. The app serializes the resulting dataframe to gzip-compressed CSV in memory for download.
 
 The GitHub Actions workflow **radar-rebels** builds a Linux amd64 image on pull requests and pushes to `main`. On a connected build host it downloads the pinned base images and installs the project’s locked Python dependencies. It runs the test suite and starts the final image with networking disabled.
 
