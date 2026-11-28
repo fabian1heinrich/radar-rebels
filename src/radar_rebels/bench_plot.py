@@ -142,7 +142,9 @@ def _plot_spec(channels: list[str], colors: list[str], full_bench: pd.DataFrame)
 def plot_pulses(rows: pd.DataFrame, *, key: str) -> None:
     """Render selected channels from the saved bench against a fixed pair of axes."""
     if rows.empty:
-        st.info("Select a bench channel to plot its frequency and pulse-width ranges.")
+        st.info(
+            "Select a bench EOB or return a generator ID with SQL to show its RF range."
+        )
         return
 
     names = dict(zip(rows.key, rows.label, strict=True))

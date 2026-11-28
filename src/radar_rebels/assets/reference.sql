@@ -96,7 +96,7 @@ CREATE TABLE exercise_memberships (
     FOREIGN KEY (region_id, emitter_id) REFERENCES exercise_emitters
 );
 
-INSERT INTO edition VALUES (1, 'RR-2026.11.2', '2026-11-28');
+INSERT INTO edition VALUES (1, 'RR-2026.11.3', '2026-11-28');
 
 INSERT INTO systems VALUES
     ('SA-6', 1, '2K12 Kub', 'The Polish Aviation Museum traces the Soviet Kub to the early 1960s. In 2021, the Luftwaffe described using an SA-6 inherited from East Germany’s National People’s Army for training.'),
@@ -207,5 +207,37 @@ FROM exercise_eobs l JOIN exercise_emitters e USING (region_id)
 WHERE (l.position = 1 AND e.schematic_slot <= 4)
    OR (l.position = 2 AND e.schematic_slot >= 3)
 ORDER BY l.region_id, l.position, e.schematic_slot;
+
+-- Museum references document names, service history and museum holdings.
+INSERT INTO systems VALUES
+    ('SA-2', 4, 'SA-75 Dvina', 'The SA-75 Dvina was adopted in the Soviet Union in December 1957. The Polish Aviation Museum dates its introduction in Poland to 1963 and its withdrawal there to the 1990s.'),
+    ('SA-3', 5, 'S-125 Pechora', 'Finland catalogued the Pechora as ItO-79 in 1979. The Finnish Anti-Aircraft Museum records that its Finnish service ended in 2000.'),
+    ('SA-13', 6, 'Strela-10', 'The Czech Ministry of Defence lists the 9K35 Strela-10M variant under the reporting name SA-13 Gopher in its historical brigade profile.');
+INSERT INTO reading_lists VALUES ('MUSEUM', 5, 'Museum collection', 'LIB-M05');
+INSERT INTO list_entries VALUES ('MUSEUM','SA-2'),('MUSEUM','SA-3'),('MUSEUM','SA-13');
+INSERT INTO citations VALUES
+    ('PL-DVINA',8,'SA-2','Polish Aviation Museum','SA-75 Dźwina (NATO: SA-2 Guideline)',
+     'https://muzeumlotnictwa.pl/en/eksponaty/sa-75-dzwina-nato-sa-2-guideline-2/', 'Exhibit heading and historical overview',
+     'The museum dates Soviet adoption to 1957 and Polish service entry to 1963.', '["SA-75 Dvina","SA-2","Guideline"]'),
+    ('USAF-SA2',9,'SA-2','National Museum of the U.S. Air Force','SA-2 Surface-to-Air Missile',
+     'https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/196037/sa-2-surface-to-air-missile/', 'Opening historical paragraph',
+     'The museum uses the reporting name Guideline and dates Soviet exports to 1960.', '["SA-2","Guideline"]'),
+    ('FI-ITO79',10,'SA-3','Finnish Anti-Aircraft Museum','The first anti-aircraft missiles in Finland and the S-125 Isayev Pechora (SA-3) missile system',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/pechoramissile/', 'Finnish nomenclature following the 1979 delivery',
+     'The collection history documents the Finnish designation ItO-79 and the end of Finnish service in 2000.', '["S-125 Pechora","SA-3","ItO-79"]'),
+    ('CZ-STRELA',11,'SA-13','Czech Ministry of Defence','25th Anti-aircraft Missile Brigade',
+     'https://www.mo.gov.cz/images/id_7001_8000/7420/crapa-en.pdf', '25th Anti-aircraft Missile Brigade, equipment paragraph',
+     'The profile pairs the 9K35 Strela-10M variant with the SA-13 Gopher designation.', '["9K35 STRELA-10M","SA-13","Gopher"]');
+
+-- Fixed non-geographic rosters for the pulse-generator bench.
+CREATE TABLE bench_rosters (eob_id TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL);
+CREATE TABLE bench_memberships (
+    eob_id TEXT NOT NULL REFERENCES bench_rosters,
+    channel TEXT NOT NULL REFERENCES bench_samples,
+    PRIMARY KEY(eob_id, channel)
+);
+INSERT INTO bench_rosters VALUES ('LAB-A','Timing bench'), ('LAB-B','Envelope bench');
+INSERT INTO bench_memberships VALUES
+    ('LAB-A','A'), ('LAB-A','B'), ('LAB-A','C'), ('LAB-B','C'), ('LAB-B','D'), ('LAB-B','E');
 
 COMMIT;

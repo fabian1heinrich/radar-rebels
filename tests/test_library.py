@@ -37,8 +37,8 @@ def test_job_effects_are_independent_and_source_spellings_remain_immutable():
     initial = raw.copy(deep=True)
     baseline = library.prepare(raw)
     reviewed = library.prepare(raw, reversed(library.JOBS)).set_index("system_id")
-    assert sum(map(len, baseline.aliases)) == 16
-    assert sum(map(len, reviewed.aliases)) == 9
+    assert sum(map(len, baseline.aliases)) == 27
+    assert sum(map(len, reviewed.aliases)) == 18
     assert set(reviewed.loc["SA-6", "aliases"]) == {"2K12 Kub", "SA-6", "Gainful"}
     assert reviewed.loc["SA-12", "citation_flag"] == "Single-source entry"
     assert reviewed.loc["SA-8", "citation_flag"] == "Multiple sources"

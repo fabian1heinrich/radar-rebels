@@ -83,7 +83,7 @@ def briefing_notes() -> None:
     with st.expander("EW terminology", icon=":material/menu_book:"):
         st.markdown(
             "**Electronic order of battle (EOB).** An EOB describes the emitters associated with a force "
-            "or activity. In the EOB atlas, each list selects a group of fictional exercise emitters."
+            "or activity. In the EOB workspace, each list selects a group of fictional exercise emitters."
         )
         st.markdown(
             "**Mission data file (MDF).** Aircraft electronic warfare equipment can carry a library "
