@@ -57,7 +57,7 @@ def test_historical_export_and_teaching_chart_have_independent_data():
         assert tables.isdisjoint(
             {"bench_samples", "bench_overlaps", "measurement_references"}
         )
-        assert db.execute("SELECT count(*) FROM sources").fetchone() == (11,)
+        assert db.execute("SELECT count(*) FROM sources").fetchone() == (21,)
     with open_reference() as db:
         for table in ("bench_samples", "bench_overlaps", "measurement_references"):
             references = db.execute(f"PRAGMA foreign_key_list({table})").fetchall()

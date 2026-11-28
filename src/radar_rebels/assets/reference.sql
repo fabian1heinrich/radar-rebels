@@ -96,7 +96,7 @@ CREATE TABLE exercise_memberships (
     FOREIGN KEY (region_id, emitter_id) REFERENCES exercise_emitters
 );
 
-INSERT INTO edition VALUES (1, 'RR-2026.11.3', '2026-11-28');
+INSERT INTO edition VALUES (1, 'RR-2026.11.4', '2026-11-28');
 
 INSERT INTO systems VALUES
     ('SA-6', 1, '2K12 Kub', 'The Polish Aviation Museum traces the Soviet Kub to the early 1960s. In 2021, the Luftwaffe described using an SA-6 inherited from East Germany’s National People’s Army for training.'),
@@ -239,5 +239,53 @@ CREATE TABLE bench_memberships (
 INSERT INTO bench_rosters VALUES ('LAB-A','Timing bench'), ('LAB-B','Envelope bench');
 INSERT INTO bench_memberships VALUES
     ('LAB-A','A'), ('LAB-A','B'), ('LAB-A','C'), ('LAB-B','C'), ('LAB-B','D'), ('LAB-B','E');
+
+-- Historical identities and exhibit histories. Source spellings are kept in citations.
+INSERT INTO systems VALUES
+    ('P-15', 7, 'P-15 radar', 'The Finnish Anti-Aircraft Museum inventories this vehicle-mounted radar in its outdoor collection. Its Finnish catalogue prints the designation as P15.'),
+    ('P-18', 8, 'P-18 radar', 'The Finnish Anti-Aircraft Museum lists P18 among the vehicle-mounted acquisition radars in its outdoor exhibition.'),
+    ('AN/TPS-1E', 9, 'AN/TPS-1E', 'Finland used this acquisition radar from 1963 to 1990. Selenia of Italy manufactured the US design, and the antenna mast was made in Finland. Finnish crews knew the radar as Tepsu.'),
+    ('FuMG65', 10, 'Würzburg Riese', 'After the Second World War, a Dutch team converted a German Würzburg Riese antenna into a radio telescope. With it, the Kootwijk team observed interstellar hydrogen on 11 May 1951 and subsequently mapped the spiral structure of the Milky Way.'),
+    ('SCR-270B', 11, 'SCR-270B mobile radar', 'Redwood National Park dates the installation of a mobile SCR-270B antenna at the former B-71 aircraft-warning station to the first half of 1943.'),
+    ('SCR-271', 12, 'SCR-271 fixed radar', 'The US National Park Service documents the SCR-271 as the permanent successor to the mobile set at B-71. Its service there ended when the station took on an emergency rescue role in July 1944.'),
+    ('SCR-588', 13, 'SCR-588 aircraft-warning radar', 'In its history of Santa Barbara Island, the US National Park Service identifies an L-35 type SCR-588 at the island’s wartime aircraft-warning station. The island joined the coastal warning network in 1942.'),
+    ('SA-11', 14, 'Buk-M1', 'The Finnish Anti-Aircraft Museum gives 1996 to 2015 as the Finnish service period for Buk-M1. Finland used the designation ItO-96. The museum indexes this missile system under SA-11 and Gadfly.');
+
+INSERT INTO reading_lists VALUES ('EXHIBITS', 6, 'Air defence exhibits', 'LIB-X06');
+INSERT INTO list_entries VALUES
+    ('EXHIBITS','P-15'), ('EXHIBITS','P-18'), ('EXHIBITS','AN/TPS-1E'), ('EXHIBITS','FuMG65'),
+    ('EXHIBITS','SCR-270B'), ('EXHIBITS','SCR-271'), ('EXHIBITS','SCR-588'), ('EXHIBITS','SA-11');
+
+INSERT INTO citations VALUES
+    ('FI-P15',12,'P-15','Finnish Anti-Aircraft Museum','Tutkat',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelmat/tutkat/', 'Outdoor radar collection, third paragraph',
+     'The collection description uses the spelling P15 for the vehicle-mounted exhibit.', '["P15"]'),
+    ('FI-P18',13,'P-18','Finnish Anti-Aircraft Museum','Kokoelmat',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelmat/', 'Outdoor collection inventory, vehicle-mounted radars',
+     'The inventory uses the unhyphenated spelling P18.', '["P18"]'),
+    ('FI-TPS',14,'AN/TPS-1E','Finnish Anti-Aircraft Museum','Target acquisition radar AN/TPS-1E',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/antps1e/', 'Outdoor exhibit, manufacture and service history',
+     'The exhibit identifies the Italian manufacturer, Finnish mast and Finnish service dates.', '["AN/TPS-1E"]'),
+    ('FI-TEPSU',15,'AN/TPS-1E','Finnish Anti-Aircraft Museum','Tutkat',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelmat/tutkat/', 'Outdoor radar collection, opening paragraphs',
+     'The museum records Tepsu as the Finnish nickname, inflected as Tepsua in the text.', '["AN/TPS-1E","Tepsu"]'),
+    ('NL-WURZBURG',16,'FuMG65','CAMRAS · Dwingeloo Radio Telescope','Würzburg that revealed Milky Way spirals found back',
+     'https://www.camras.nl/en/blog/2022/wurzburg-that-revealed-milky-way-spirals-found-back/', 'History and Restoration sections',
+     'The foundation identifies the German radar type and traces the antenna through its later use in astronomy.', '["Würzburg Riese","FuMG65"]'),
+    ('US-B71-270',17,'SCR-270B','US National Park Service','World War II Radar Station: B-71',
+     'https://www.nps.gov/places/redwoodradarstation.htm', 'Operations Building, antenna installation in 1943',
+     'The station history names the mobile set in use in 1943.', '["SCR-270B"]'),
+    ('US-B71-271',18,'SCR-271','US National Park Service','Radar Station B-71: Cultural Landscapes Inventory',
+     'https://irma.nps.gov/DataStore/FileSource/Get/2209539?filename=REDW_Radar_Station_B-71_CLI_certified.pdf', 'Chronology, page 13, 1943–1944',
+     'The inventory records the change from a mobile set to a permanent SCR-271.', '["SCR-271"]'),
+    ('US-B71-RESCUE',19,'SCR-271','US National Park Service','World War II Radar Station: B-71',
+     'https://www.nps.gov/places/redwoodradarstation.htm', 'End of Service',
+     'The park dates the removal of the SCR-271 to the station’s conversion to rescue duties.', '["SCR-271"]'),
+    ('US-ISLAND',20,'SCR-588','US National Park Service','Military Station',
+     'https://www.nps.gov/places/000/military-station.htm', 'More Information, Santa Barbara Island aircraft-warning station',
+     'The park calls the island’s set an L-35 type SCR-588.', '["SCR-588","L-35"]'),
+    ('FI-BUK',21,'SA-11','Finnish Anti-Aircraft Museum','The BUK system in Finland',
+     'https://ilmatorjuntamuseo.fi/ilmatorjuntamuseo/kokoelman_helmet/bukinenglish/', 'Exhibit heading and Finnish service history',
+     'The exhibit records the Finnish service period and names for the museum’s Buk system.', '["BUKM1","SA-11","GADFLY","ItO-96"]');
 
 COMMIT;

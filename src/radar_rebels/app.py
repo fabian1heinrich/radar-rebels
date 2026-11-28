@@ -126,7 +126,7 @@ def sidebar() -> None:
         with st.container(key="rail_source"):
             st.html(
                 '<div class="rail-library"><span class="rail-label">Local collection</span>'
-                f"<strong>Surface-to-air systems</strong><code>{library.SOURCE_EDITION}</code></div>"
+                f"<strong>Radars and SAM systems</strong><code>{library.SOURCE_EDITION}</code></div>"
             )
 
 
