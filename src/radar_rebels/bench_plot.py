@@ -18,7 +18,7 @@ ZOOM_DOMAIN = {"zero": True, "nice": True}
 
 
 def _rf_interval(row) -> str:
-    return f"{row.rf_min_mhz:.2f}–{row.rf_max_mhz:.2f} MHz"
+    return f"{row.rf_min_mhz:g}–{row.rf_max_mhz:g} MHz"
 
 
 def _width_interval(row) -> str:
@@ -139,7 +139,7 @@ def _plot_spec(channels: list[str], colors: list[str], full_bench: pd.DataFrame)
     }
 
 
-def plot_pulses(rows: pd.DataFrame, *, key: str, repeat: bool = False) -> None:
+def plot_pulses(rows: pd.DataFrame, *, key: str) -> None:
     """Render selected channels from the saved bench against a fixed pair of axes."""
     if rows.empty:
         st.info(
@@ -148,8 +148,7 @@ def plot_pulses(rows: pd.DataFrame, *, key: str, repeat: bool = False) -> None:
         return
 
     names = dict(zip(rows.key, rows.label, strict=True))
-    shared = bench.overlaps(repeat=repeat)
-    shared = shared[shared.left_key.isin(names) & shared.right_key.isin(names)]
+    shared = bench.shared_ranges(rows)
     items = []
     for channel in rows.itertuples(index=False):
         items.append(
@@ -183,9 +182,16 @@ def plot_pulses(rows: pd.DataFrame, *, key: str, repeat: bool = False) -> None:
         width="stretch",
         alt=(
             "Horizontal axis is RF carrier frequency in MHz. Vertical axis is the duration "
-            f"of one pulse in µs. {len(rows)} channel rectangles and {len(shared)} shared areas. "
+            f"of one pulse in µs. {len(rows)} channel {'rectangle' if len(rows) == 1 else 'rectangles'} "
+            f"and {len(shared)} shared {'area' if len(shared) == 1 else 'areas'}. "
             "Exact intervals appear below the chart."
         ),
+    )
+    rf_span = (rows.rf_max_mhz - rows.rf_min_mhz).median()
+    pulse_span = (rows.width_max_us - rows.width_min_us).median()
+    st.caption(
+        f"{len(shared)} overlapping {'pair' if len(shared) == 1 else 'pairs'} · "
+        f"Median RF span {rf_span:g} MHz · Median pulse-width span {pulse_span:g} µs"
     )
     st.markdown("**Shared ranges**")
     if shared.empty:

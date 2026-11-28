@@ -52,6 +52,22 @@ def test_generator_runs_have_matching_intersection_annotations(repeat, pairs):
     assert samples.loc["E"].rf_min_mhz > samples.drop(index="E").rf_max_mhz.max()
 
 
+def test_mean_of_bench_runs_recomputes_pair_areas_from_the_queried_channels():
+    channels = bench.run_summary(iter(["B", "C", "B"]), "mean")
+    assert channels.key.tolist() == ["B", "C"]
+    shared = bench.shared_ranges(channels)
+    assert list(shared.itertuples(index=False, name=None)) == [
+        ("B", "C", 0.77, 0.785, 217.5, 240.0)
+    ]
+    for low, high in [("rf_min_mhz", "rf_max_mhz"), ("width_min_us", "width_max_us")]:
+        touching = channels.copy()
+        touching.loc[touching.key == "C", low] = channels.loc[
+            channels.key == "B", high
+        ].item()
+        assert bench.shared_ranges(touching).empty
+    assert bench.shared_ranges(channels.head(1)).empty
+
+
 def test_historical_export_and_teaching_chart_have_independent_data():
     packs = tuple(library.PACKS)
     edition = library.export_library(packs, (), library.prepare(library.query(packs)))

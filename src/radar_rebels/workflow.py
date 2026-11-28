@@ -16,20 +16,22 @@ JOBS = {
         "Count EOB memberships",
         "Count distinct lists per emitter and flag shared entries.",
     ),
-    "repeat": (
-        "Replay bench measurements",
-        "Load the repeat readings for the queried lab generators.",
-    ),
     "pairs": (
         "Mark shared bench ranges",
-        "Label the generator pairs marked in the selected bench run.",
+        "List the other channels that overlap each generator in both RF and pulse width.",
     ),
     "echo": (
         "Echo Prism · simulated AI",
         "Add a scripted review of list membership for each emitter.",
     ),
 }
-BOUNDS = ["rf_min_mhz", "rf_max_mhz", "width_min_us", "width_max_us"]
+BOUNDS = bench.BOUNDS
+RANGE_METHODS = {
+    "mean": "Mean of two runs",
+    "repeat": "Use repeat run",
+    "initial": "Keep initial ranges",
+}
+MOCK_BINARY = bytes(2_000_000)
 
 
 def areas() -> dict[str, str]:
@@ -77,17 +79,16 @@ def prepare(records: pd.DataFrame, jobs: tuple[str, ...]) -> pd.DataFrame:
     if "counts" in jobs:
         result["membership_count"] = result.emitter_id.map(counts)
         result["shared_entry"] = result.membership_count.gt(1)
-    if "repeat" in jobs:
-        repeat = bench.samples(result.emitter_id.unique(), repeat=True).set_index("key")
-        result[BOUNDS] = repeat.loc[result.emitter_id, BOUNDS].to_numpy()
+    if "mean" in jobs or "repeat" in jobs:
+        method = "mean" if "mean" in jobs else "repeat"
+        ranges = bench.run_summary(result.emitter_id.unique(), method).set_index("key")
+        result[BOUNDS] = ranges.loc[result.emitter_id, BOUNDS].to_numpy()
     if "pairs" in jobs:
-        pairs = bench.overlaps(repeat="repeat" in jobs)
-        visible = set(result.emitter_id)
-        partners = {key: [] for key in visible}
+        pairs = bench.shared_ranges(bench.channel_rows(result))
+        partners = {key: [] for key in result.emitter_id.unique()}
         for pair in pairs.itertuples():
-            if pair.left_key in visible and pair.right_key in visible:
-                partners[pair.left_key].append(pair.right_key)
-                partners[pair.right_key].append(pair.left_key)
+            partners[pair.left_key].append(pair.right_key)
+            partners[pair.right_key].append(pair.left_key)
         result["bench_overlap_with"] = result.emitter_id.map(
             lambda key: ", ".join(partners[key])
         )
@@ -98,8 +99,10 @@ def prepare(records: pd.DataFrame, jobs: tuple[str, ...]) -> pd.DataFrame:
     return result.reset_index(drop=True)
 
 
+def csv_bytes(prepared: pd.DataFrame) -> bytes:
+    return prepared.to_csv(index=False, lineterminator="\n").encode("utf-8")
+
+
 def download_bytes(prepared: pd.DataFrame) -> bytes:
     """The download is exactly the displayed dataframe as UTF-8 CSV in gzip."""
-    return gzip.compress(
-        prepared.to_csv(index=False, lineterminator="\n").encode("utf-8"), mtime=0
-    )
+    return gzip.compress(csv_bytes(prepared), mtime=0)

@@ -16,13 +16,13 @@ def workspace():
 
 def test_default_workflow_prepares_and_exports_only_the_queried_dataframe(monkeypatch):
     exports = []
-    compress = workflow.download_bytes
+    serialize = workflow.csv_bytes
 
     def capture(frame):
-        exports.append(compress(frame))
+        exports.append(serialize(frame))
         return exports[-1]
 
-    monkeypatch.setattr(workflow, "download_bytes", capture)
+    monkeypatch.setattr(workflow, "csv_bytes", capture)
     page = workspace()
     assert [button.label for button in page.sidebar.button] == [
         "EOB scope",
@@ -52,12 +52,34 @@ def test_default_workflow_prepares_and_exports_only_the_queried_dataframe(monkey
     assert shared.eob.tolist() == ["DE-A / DE-B"] * 2
     assert shared.membership_count.tolist() == [2, 2]
     assert shared.simulated_review.tolist() == ["Check shared entry"] * 2
-    assert len(page.get("download_button")) == 1
-    assert page.get("vega_lite_chart")[0].proto.data == example.data
+    assert [b.proto.label for b in page.get("download_button")] == [
+        "Download CSV",
+        "Download mock binary (2 MB)",
+    ]
+    source_chart, result_chart = page.get("vega_lite_chart")
+    assert source_chart.proto.data == example.data
+    assert "5 channel rectangles and 2 shared areas" in result_chart.proto.alt
+    captions = [caption.value for caption in page.caption]
+    assert (
+        "3 overlapping pairs · Median RF span 0.32 MHz · Median pulse-width span 110 µs"
+        in captions
+    )
+    assert (
+        "2 overlapping pairs · Median RF span 0.225 MHz · Median pulse-width span 80 µs"
+        in captions
+    )
+    assert len(workflow.MOCK_BINARY) == 2_000_000 and not any(workflow.MOCK_BINARY)
     assert set(workflow.BOUNDS).isdisjoint(prepared.columns)
-    result = pd.read_csv(io.BytesIO(gzip.decompress(exports[-1])))
+    result = pd.read_csv(io.BytesIO(exports[-1]))
     pd.testing.assert_frame_equal(result, prepared)
     pd.testing.assert_frame_equal(page.session_state["query_rows"], records)
+    page.checkbox(key="compress_export").check().run()
+    assert page.get("download_button")[0].proto.label == "Download compressed CSV"
+    assert gzip.decompress(workflow.download_bytes(prepared)) == exports[-1]
+    for aircraft in app.AIRCRAFT:
+        page.selectbox(key="export_aircraft").set_value(aircraft).run()
+        pd.testing.assert_frame_equal(page.session_state["prepared_rows"], prepared)
+        assert not page.exception
 
 
 def test_deselected_jobs_pass_through_and_changing_scope_clears_the_download():
@@ -96,8 +118,8 @@ def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
     source = page.session_state["query_rows"].copy()
     page.button(key="prepare_result").click().run()
     assert page.get("vega_lite_chart")[0].proto.data == chart.data
-    for job in ("repeat", "pairs"):
-        page.checkbox(key=f"job_{job}").check().run()
+    page.selectbox(key="range_job_bench").set_value("repeat").run()
+    page.checkbox(key="job_pairs").check().run()
     assert page.get("vega_lite_chart")[0].proto.alt == chart.alt
     page.button(key="run_jobs").click().run()
     frame = page.dataframe[0].value
@@ -106,7 +128,14 @@ def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
     assert frame.rf_min_mhz.tolist() == [0.3, 0.45, 0.84]
     assert (
         "3 channel rectangles and 1 shared area"
-        in page.get("vega_lite_chart")[0].proto.alt
+        in page.get("vega_lite_chart")[1].proto.alt
+    )
+    assert page.get("vega_lite_chart")[0].proto.data == chart.data
+    assert (
+        json.loads(page.get("vega_lite_chart")[1].proto.spec)["layer"][0]["encoding"][
+            "x"
+        ]["scale"]
+        == axes["x"]["scale"]
     )
     page.button(key="nav_query").click().run()
     pd.testing.assert_frame_equal(page.dataframe[0].value, source)
@@ -115,6 +144,17 @@ def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
         in page.get("vega_lite_chart")[0].proto.alt
     )
     page.button(key="nav_jobs").click().run()
-    assert len(page.get("download_button")) == 1 and not page.exception
-    page.checkbox(key="job_repeat").uncheck().run()
+    assert len(page.get("download_button")) == 2 and not page.exception
+    page.selectbox(key="range_job_bench").set_value("mean").run()
     assert page.get("vega_lite_chart")[0].proto.data == chart.data
+    assert len(page.get("vega_lite_chart")) == 1 and not page.get("download_button")
+    page.button(key="run_jobs").click().run()
+    averaged = page.session_state["prepared_rows"]
+    assert averaged.rf_min_mhz.tolist() == [0.25, 0.425, 0.77]
+    assert averaged.bench_overlap_with.tolist() == ["B", "A, C", "B"]
+    assert "2 shared areas" in page.get("vega_lite_chart")[1].proto.alt
+    page.selectbox(key="range_job_bench").set_value("initial").run()
+    page.button(key="run_jobs").click().run()
+    assert (
+        page.get("vega_lite_chart")[1].proto.data == chart.data and not page.exception
+    )

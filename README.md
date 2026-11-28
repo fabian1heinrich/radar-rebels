@@ -7,9 +7,9 @@ An offline Streamlit proof of concept for an electronic warfare mission-data exe
 1. Open **EOB scope**. Choose Germany, the Kaliningrad border region, Romania, the Baltic–Russian border region or **Signal bench (lab)**. Select one or more EOBs. The regional map and expected emitter list show the selection.
 2. Select **Query emitter database**. The app fetches the selected EOB memberships from its bundled SQLite register. Each row carries the emitter ID, name, EOB and either the regional register metadata or the lab measurements. The bench query also displays RF carrier frequency against pulse width.
 3. Select **Prepare these records**. Choose jobs and run them. With both German EOBs selected, merging the eight source rows produces six emitters and preserves the two shared memberships. Clearing all jobs lets you pass the source rows through. **Echo Prism** simulates a membership review.
-4. Inspect the prepared dataframe and select **Download exercise file**. The desktop file is the previewed data as gzip-compressed UTF-8 CSV. It opens directly with `pandas.read_csv("radar-rebels-germany-exercise.csv.gz")`.
+4. Inspect the prepared dataframe and select **Download CSV**. The UTF-8 CSV contains the displayed rows and columns. **Compress CSV with gzip** offers the same data in a smaller file. In **German Air Force aircraft**, choose a label for the separate **Download mock binary (2 MB)** file. Its payload is exactly 2,000,000 zero bytes.
 
-On the signal bench, **Replay bench measurements** loads a second, authored set of generator readings for the queried IDs. With all five channels selected, the first run has three marked intersections and the repeat has one. The prepared chart keeps the original axis scales.
+On the signal bench, the preparation view plots RF against pulse width for the queried channels. After a job runs, a second chart shows the prepared dataframe on the same axes. **Mean of two runs** averages each channel’s corresponding lower and upper bounds. With all five channels, the initial readings have three overlapping pairs, the mean has two, and **Use repeat run** has one. Each chart shows the shared intervals and the median span on each axis. The regional views display the same five-channel lab example alongside the roster workflow.
 
 ## Use SQL in the query step
 
