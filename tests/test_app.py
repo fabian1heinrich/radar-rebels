@@ -69,3 +69,19 @@ def test_source_only_build_and_scope_change():
     page.checkbox(key="pack_ALPINE").check().run()
     assert "artifact" not in page.session_state
     assert page.sidebar.button(key="nav_catalogue").disabled
+
+
+def test_stale_buttons_return_to_the_step_that_supplies_missing_data():
+    page = workspace()
+    click(page, "Query public catalogue")
+    del page.session_state["records"]
+    click(page, "Build from source")
+    assert page.session_state["view"] == "scope"
+    assert not page.session_state.get("artifact")
+    click(page, "Query public catalogue")
+    click(page, "Choose library jobs")
+    click(page, "Run library jobs")
+    del page.session_state["prepared"]
+    click(page, "Build SQLite library")
+    assert page.session_state["view"] == "jobs"
+    assert page.sidebar.button(key="nav_library").disabled

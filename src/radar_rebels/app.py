@@ -30,25 +30,40 @@ NAVIGATION = {
 
 
 def go(view: str) -> None:
-    st.session_state.view = view
+    state = st.session_state
+    if view != "scope" and "records" not in state:
+        view = "scope"
+    elif view == "library" and "artifact" not in state:
+        view = "jobs"
+    state.view = view
 
 
 def select_pack() -> None:
     state = st.session_state
-    state.packs = tuple(p for p in library.PACKS if state[f"pack_{p}"])
+    packs = tuple(p for p in library.PACKS if state.get(f"pack_{p}", p in state.packs))
+    if packs == state.packs:
+        return
+    state.packs = packs
     for key in ("records", "prepared", "artifact"):
         state.pop(key, None)
 
 
 def select_job() -> None:
     state = st.session_state
-    state.jobs = tuple(j for j in library.JOBS if state[f"job_{j}"])
+    jobs = tuple(j for j in library.JOBS if state.get(f"job_{j}", j in state.jobs))
+    if jobs == state.jobs:
+        return
+    state.jobs = jobs
     state.pop("prepared", None)
     state.pop("artifact", None)
 
 
 def query_catalogue() -> None:
     state = st.session_state
+    select_pack()
+    if not state.packs:
+        go("scope")
+        return
     state.records = library.query(state.packs)
     state.pop("prepared", None)
     state.pop("artifact", None)
@@ -57,12 +72,19 @@ def query_catalogue() -> None:
 
 def prepare_records() -> None:
     state = st.session_state
+    if "records" not in state:
+        go("scope")
+        return
+    select_job()
     state.prepared = library.prepare(state.records, state.jobs)
     state.pop("artifact", None)
 
 
 def build_library(*, from_source: bool = False) -> None:
     state = st.session_state
+    if "records" not in state or (not from_source and "prepared" not in state):
+        go("jobs")
+        return
     jobs = () if from_source else state.jobs
     prepared = library.prepare(state.records, jobs) if from_source else state.prepared
     blob = library.export_library(state.packs, jobs, prepared)
@@ -386,6 +408,7 @@ def main() -> None:
     state.setdefault("view", "scope")
     state.setdefault("packs", ("NORTH", "RHINE"))
     state.setdefault("jobs", ("aliases", "citations"))
+    go(state.view)
     st.html(ROOT / "style.css")
     sidebar()
     {
