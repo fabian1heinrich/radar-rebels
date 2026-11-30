@@ -22,6 +22,9 @@ RUN uv sync --locked --no-install-project --no-cache
 COPY src/ src/
 COPY .streamlit/config.toml .streamlit/
 COPY tests/ tests/
+# The database test rebuilds emitters.sqlite from its generator; the CLI test reads the example config.
+COPY tools/build_emitter_db.py tools/
+COPY pipelines/ pipelines/
 USER 10001:10001
 CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
 

@@ -8,6 +8,8 @@
 !tests/**
 !pipelines/
 !pipelines/**
+!tools/
+!tools/build_emitter_db.py
 !.streamlit/
 !.streamlit/config.toml
 **/__pycache__/
