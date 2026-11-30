@@ -37,7 +37,10 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # Exactly the e2e group (Playwright) plus dev (pytest); the app's own dependencies are removed.
 RUN uv sync --locked --no-install-project --no-cache --only-group e2e --only-group dev
 # Chromium and its system libraries need root at build time; files stay world-readable.
-RUN python -m playwright install --with-deps chromium \
+# Playwright's bundled Node driver needs libatomic, which the slim base image lacks.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 COPY tests_e2e/ tests_e2e/
