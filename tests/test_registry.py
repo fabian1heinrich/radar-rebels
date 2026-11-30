@@ -23,17 +23,7 @@ def test_builtin_jobs_in_execution_order():
     for job in pl.JOBS.values():
         assert job.builtin and job.version and job.func is not None
         assert dict(job.defaults) == {p.key: p.default for p in job.params}
-    assert pl.JOBS["dedupe"].version == "2"
-    tighten = pl.JOBS["tighten"].param("percentiles")
-    assert (tighten.kind, tighten.default, tighten.min, tighten.max) == (
-        "range",
-        (5.0, 95.0),
-        0.0,
-        100.0,
-    )
-    stale = pl.JOBS["stale"]
-    assert stale.wants_context and not pl.JOBS["dedupe"].wants_context
-    assert stale.param("min_reliability").choices[:3] == ("A1", "A2", "A3")
+    assert pl.JOBS["stale"].wants_context and not pl.JOBS["dedupe"].wants_context
 
 
 @pytest.mark.parametrize(

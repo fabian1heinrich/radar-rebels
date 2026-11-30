@@ -63,16 +63,11 @@ def test_toml_round_trip():
     assert RunConfig.from_toml(text) == cfg
     assert RunConfig.from_toml(text).to_toml() == text
     assert RunConfig.from_dict(cfg.to_dict()) == cfg
-
-
-@pytest.mark.parametrize(
-    "accept", ["none", "all", {"min_confidence": 0.5}, {"min_confidence": 2}]
-)
-def test_toml_round_trip_accept_modes(accept):
-    cfg = RunConfig(
-        scope=Scope(["EOB-N"]), steps=[("spectra", {})], spectra_accept=accept
-    )
-    assert RunConfig.from_toml(cfg.to_toml()) == cfg
+    for accept in ("none", "all", {"min_confidence": 0.5}):
+        cfg = RunConfig(
+            scope=Scope(["EOB-N"]), steps=[("spectra", {})], spectra_accept=accept
+        )
+        assert RunConfig.from_toml(cfg.to_toml()) == cfg, accept
 
 
 def test_spectra_disabled_and_steps_entry():

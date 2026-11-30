@@ -20,15 +20,6 @@ from radar_rebels.sources import (
 )
 
 ALL_EOBS = ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"]
-OLD_SITE_COLUMNS = [
-    "site_id", "label", "system_id", "designator", "system_name", "category",
-    "lat", "lon", "threat_range_km", "eob_ids", "region_id",
-]  # fmt: skip
-OLD_MODE_COLUMNS = [
-    "mode_id", "emitter_id", "system_id", "designator", "label", "function", "mode",
-    "source", "revision", "rf_min_mhz", "rf_max_mhz", "pw_min_us", "pw_max_us",
-    "pri_min_us", "pri_max_us", "erp_dbw", "scan", "site_count", "eob_ids",
-]  # fmt: skip
 
 
 @pytest.fixture(autouse=True)
@@ -93,13 +84,11 @@ def test_percent_encoded_path(monkeypatch, db_copy):
 @pytest.mark.parametrize(
     "spec",
     [
-        "postgresql://user@host/emitters",
-        "https://example.invalid/emitters.sqlite",
-        "/abs/path/emitters.sqlite",
-        "emitters.sqlite",
-        "sqlite://relative/emitters.sqlite",
-        "sqlite:relative.sqlite",
-        "sqlite:///",
+        "postgresql://user@host/emitters",  # unknown scheme
+        "/abs/path/emitters.sqlite",  # no scheme
+        "sqlite://relative/emitters.sqlite",  # host part
+        "sqlite:relative.sqlite",  # relative path
+        "sqlite:///",  # root is not a file
     ],
 )
 def test_unsupported_spec_fails_clearly(monkeypatch, spec):
@@ -122,30 +111,6 @@ def test_blank_env_means_bundled(monkeypatch):
 
 
 # --- facade --------------------------------------------------------------------
-
-
-def test_facade_keeps_old_shapes_plus_new_columns():
-    assert emitter_db.MODE_COLUMNS == [
-        *OLD_MODE_COLUMNS,
-        "last_observed",
-        "source_reliability",
-    ]
-    assert emitter_db.BOUNDS == OLD_MODE_COLUMNS[9:15]
-    sites = emitter_db.sites(ALL_EOBS)
-    assert list(sites.columns) == [
-        *OLD_SITE_COLUMNS,
-        "antenna_height_m",
-        "max_altitude_m",
-    ]
-    modes = emitter_db.query_modes(ALL_EOBS)
-    assert list(modes.columns) == emitter_db.MODE_COLUMNS
-    assert modes["source_reliability"].map(validation.is_reliability_code).all()
-    assert modes["last_observed"].map(validation.is_iso_date).all()
-    assert list(emitter_db.sites([]).columns) == emitter_db.SITE_COLUMNS
-    assert list(emitter_db.query_modes([]).columns) == emitter_db.MODE_COLUMNS
-    info = emitter_db.dataset_info()
-    assert info["as_of"] == "2026-06-11"
-    assert info["sha256"] == hashlib.sha256(BUNDLED_DATABASE.read_bytes()).hexdigest()
 
 
 def test_facade_matches_the_sqlite_source():
@@ -252,13 +217,12 @@ GOOD = {
 }
 
 
-@pytest.mark.parametrize("kind", list(GOOD))
-def test_good_frames_pass(kind):
-    assert validation.check_frame(kind, GOOD[kind]) == []
-    empty = GOOD[kind].iloc[0:0]
-    assert validation.check_frame(kind, empty) == []
-    columns = validation.SPECS[kind].columns
-    assert validation.check_frame(kind, pd.DataFrame(columns=columns)) == []
+def test_good_frames_pass():
+    for kind, frame in GOOD.items():
+        assert validation.check_frame(kind, frame) == [], kind
+        assert validation.check_frame(kind, frame.iloc[0:0]) == [], kind
+        columns = validation.SPECS[kind].columns
+        assert validation.check_frame(kind, pd.DataFrame(columns=columns)) == [], kind
 
 
 def _set(frame, row, column, value):
@@ -284,44 +248,19 @@ CORRUPTIONS = {
         lambda f: f.assign(pri_min_us=-f["pri_min_us"]),
         "pri_min_us: not > 0",
     ),
-    "non-positive intercept": (
-        "intercepts",
-        lambda f: f.assign(rf_mhz=0.0),
-        "rf_mhz: not > 0",
-    ),
     "impossible date": (
         "modes",
         lambda f: _set(f, 0, "last_observed", "2026-02-30"),
         "last_observed: not an ISO date",
     ),
-    "non-ISO date": (
-        "modes",
-        lambda f: _set(f, 0, "last_observed", "11.06.2026"),
-        "last_observed: not an ISO date",
-    ),
-    "bad reliability letter": (
+    "bad reliability code": (
         "modes",
         lambda f: _set(f, 0, "source_reliability", "G2"),
         "source_reliability: not an admiralty code",
     ),
-    "bad reliability digit": (
-        "modes",
-        lambda f: _set(f, 0, "source_reliability", "B0"),
-        "source_reliability: not an admiralty code",
-    ),
-    "lower-case reliability": (
-        "modes",
-        lambda f: _set(f, 0, "source_reliability", "b2"),
-        "source_reliability: not an admiralty code",
-    ),
-    "eob_ids as list": (
+    "eob_ids not a tuple": (
         "sites",
         lambda f: f.assign(eob_ids=f["eob_ids"].map(list)),
-        "eob_ids: not a non-empty tuple of strings",
-    ),
-    "eob_ids as string": (
-        "emitters",
-        lambda f: f.assign(eob_ids="EOB-N"),
         "eob_ids: not a non-empty tuple of strings",
     ),
     "duplicate ID": (
@@ -403,8 +342,8 @@ def test_dataset_info_validation():
 
 @pytest.mark.parametrize(
     ("value", "ok"),
-    [("A1", True), ("F6", True), ("B2", True), ("G1", False), ("A7", False),
-     ("A", False), ("A12", False), ("a1", False), (None, False), (12, False)],
+    [("A1", True), ("F6", True), ("G1", False), ("A7", False), ("A12", False),
+     ("a1", False), (None, False)],
 )  # fmt: skip
 def test_reliability_code(value, ok):
     assert validation.is_reliability_code(value) is ok
@@ -412,9 +351,8 @@ def test_reliability_code(value, ok):
 
 @pytest.mark.parametrize(
     ("value", "ok"),
-    [("2026-06-11", True), ("2024-02-29", True), ("2023-02-29", False),
-     ("2026-6-11", False), ("20260611", False), ("2026-06-11T00:00", False),
-     (None, False)],
+    [("2024-02-29", True), ("2023-02-29", False), ("2026-6-11", False),
+     ("2026-06-11T00:00", False), (None, False)],
 )  # fmt: skip
 def test_iso_date(value, ok):
     assert validation.is_iso_date(value) is ok

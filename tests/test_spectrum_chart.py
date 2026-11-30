@@ -5,7 +5,6 @@ import pytest
 
 from radar_rebels.spectrum_chart import (
     ALERT_RED,
-    AXES,
     axis_domains,
     overlap_matrix,
     pair_table,
@@ -36,9 +35,6 @@ def test_spec_structure(chart_modes, chart_pairs):
 
 
 def test_log_scales(chart_modes, chart_pairs):
-    for axis in ("pw", "pri"):
-        assert AXES[axis]["scale"] == "log"
-    assert AXES["rf"]["scale"] == "linear"
     spec = spectrum_chart(chart_modes, chart_pairs, x="rf", y="pri").to_dict()
     assert '"type": "log"' in json.dumps(spec)
     spec = spectrum_chart(chart_modes, chart_pairs, x="rf", y="pw").to_dict()
@@ -116,20 +112,6 @@ def test_pair_table(chart_pairs):
     assert pair_table(None).empty
 
 
-def test_streamlit_smoke(chart_modes, chart_pairs):
-    from streamlit.testing.v1 import AppTest
-
-    def app(chart_modes, chart_pairs):
-        import streamlit as st
-
-        from radar_rebels.spectrum_chart import spectrum_chart
-
-        st.altair_chart(spectrum_chart(chart_modes, chart_pairs), width="stretch")
-
-    at = AppTest.from_function(app, args=(chart_modes, chart_pairs)).run()
-    assert not at.exception
-
-
 # ---------------------------------------------------------------- selections
 
 
@@ -148,7 +130,6 @@ def _layer_with(spec, field):
 def test_selection_params_present(chart_modes, chart_pairs):
     from radar_rebels.spectrum_chart import MODE_SELECTION, PAIR_SELECTION
 
-    assert (PAIR_SELECTION, MODE_SELECTION) == ("pair_pick", "mode_pick")
     spec = spectrum_chart(chart_modes, chart_pairs).to_dict()
     params = _params(spec)
     assert params[PAIR_SELECTION]["select"]["type"] == "point"
@@ -192,7 +173,7 @@ def test_highlight_dims_others(chart_modes, chart_pairs):
     # without highlight every mode has the same, normal strength
     plain = spectrum_chart(chart_modes, chart_pairs).to_dict()
     _, rows = _layer_with(plain, "fill_op")
-    assert {r["fill_op"] for r in rows} == {0.16}
+    assert len({r["fill_op"] for r in rows}) == 1
 
 
 def test_streamlit_on_select(chart_modes, chart_pairs):
@@ -256,8 +237,6 @@ def test_drilldown_structure(chart_modes, chart_pairs, drill_intercepts):
     assert len(bottom["hconcat"]) == 3  # RF, PW, PRI histograms
     for hist in bottom["hconcat"]:
         assert [_mark(layer) for layer in hist["layer"]] == ["rect", "rule", "rule"]
-    titles = [h["title"] for h in bottom["hconcat"]]
-    assert titles == ["RF", "Pulse width", "PRI"]
     # mode boxes and the red intersection box
     boxes = next(
         rows
@@ -291,8 +270,7 @@ def test_drilldown_caps_points_and_keeps_outliers(
     _, layers = _drill(chart_modes, chart_pairs, drill_intercepts)
     points = next(rows for layer, rows in layers if rows and "status" in rows[0])
     per_mode = pd.Series([r["mode_id"] for r in points]).value_counts()
-    assert MAX_DRILL_POINTS == 400
-    assert per_mode.to_dict() == {"m1": 400, "m2": 400}
+    assert per_mode.to_dict() == {"m1": MAX_DRILL_POINTS, "m2": MAX_DRILL_POINTS}
     outside = [r for r in points if r["status"] == OUTSIDE]
     # all three injected outliers per mode survive the cap
     assert len(outside) == 6

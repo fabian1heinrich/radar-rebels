@@ -1,6 +1,6 @@
-import hashlib
 import json
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -35,12 +35,6 @@ def metric(page, label):
 
 def test_default_scope_shows_map_and_pills():
     page = workspace()
-    assert [b.label for b in page.sidebar.button] == [
-        "EOB scope",
-        "Emitter query",
-        "Prepare & export",
-        "Replay & verify",
-    ]
     assert page.sidebar.button(key="nav_jobs").disabled
     assert not page.sidebar.button(key="nav_replay").disabled
     assert len(page.get("deck_gl_json_chart")) == 1
@@ -72,6 +66,11 @@ def test_query_lists_modes_of_the_selected_eobs():
     assert metric(page, "Ambiguous pairs").value == str(
         pipeline.metrics(modes)["ambiguous_pairs"]
     )
+    for label in ("Duplicate records", "Stale records", "Low reliability"):
+        assert metric(page, label)
+    table = page.dataframe[0].value
+    assert pd.api.types.is_datetime64_any_dtype(table.last_observed)
+    assert "source_reliability" in table
     assert not page.sidebar.button(key="nav_jobs").disabled
     page.segmented_control(key="axes_query").set_value("PRI × PW").run()
     assert not page.exception
@@ -88,119 +87,6 @@ def test_scope_change_invalidates_query_and_preparation():
     page.button(key="nav_query").click().run()
     modes = emitter_db.query_modes(["EOB-S"])
     assert len(page.dataframe[0].value) == len(modes)
-
-
-def test_full_workflow_exports_csv_and_matching_manifest(monkeypatch):
-    exports = []
-    serialize = pipeline.csv_bytes
-
-    def capture(frame):
-        exports.append(serialize(frame))
-        return exports[-1]
-
-    monkeypatch.setattr(pipeline, "csv_bytes", capture)
-    page = at_prepare()
-    assert not page.get("download_button")
-    page.button(key="run_jobs").click().run()
-    assert page.session_state["review"]["recs"] is not None
-    assert not page.get("download_button")
-    page.button(key="apply_decisions").click().run()
-    assert not page.exception
-    result = page.session_state["result"]
-    pairs = metric(page, "Ambiguous pairs")
-    assert int(pairs.value) == result.metrics_after["ambiguous_pairs"]
-    assert (
-        result.metrics_after["ambiguous_pairs"]
-        < result.metrics_before["ambiguous_pairs"]
-    )
-    assert pairs.delta.startswith("-")
-    assert len(page.get("vega_lite_chart")) == 2
-    labels = [b.proto.label for b in page.get("download_button")]
-    assert labels == [
-        "Download prepared CSV",
-        "Download manifest (JSON)",
-        "Download run config (TOML)",
-        "Download run report (HTML)",
-        "Download mock MDF binary (placeholder)",
-    ]
-    manifest = pipeline.build_manifest(
-        dataset=emitter_db.dataset_info(),
-        scope={"eob_ids": DEFAULT, "query_origin": "EOB selection"},
-        result=result,
-        prepared_csv=exports[-1],
-        app_version="x",
-    )
-    sha = hashlib.sha256(exports[-1]).hexdigest()
-    assert manifest["outputs"]["prepared_csv"]["sha256"] == sha
-    assert any(sha[:12] in c.value for c in page.caption)
-
-
-def test_manifest_download_matches_csv_hash(monkeypatch):
-    seen = {}
-    original = pipeline.manifest_bytes
-
-    def capture(manifest):
-        seen["manifest"] = manifest
-        return original(manifest)
-
-    monkeypatch.setattr(pipeline, "manifest_bytes", capture)
-    page = at_prepare()
-    page.button(key="run_jobs").click().run()
-    page.button(key="apply_decisions").click().run()
-    page.text_input(key="operator").set_value("Capt. Test").run()
-    manifest = json.loads(original(seen["manifest"]))
-    csv = pipeline.csv_bytes(page.session_state["result"].prepared)
-    assert (
-        manifest["outputs"]["prepared_csv"]["sha256"] == hashlib.sha256(csv).hexdigest()
-    )
-    assert manifest["operator"] == "Capt. Test"
-    assert manifest["scope"] == {
-        "region_id": "germany",
-        "eob_ids": DEFAULT,
-        "query_origin": "EOB selection",
-        "custom_sql": None,
-    }
-    assert manifest["dataset"] == emitter_db.dataset_info()
-    page.checkbox(key="compress_export").check().run()
-    assert page.get("download_button")[0].proto.label == "Download compressed CSV"
-    for aircraft in prepare_view.AIRCRAFT:
-        page.selectbox(key="export_aircraft").set_value(aircraft).run()
-        assert not page.exception
-
-
-def test_changing_a_job_clears_the_result():
-    page = at_prepare()
-    page.checkbox(key="job_spectra").uncheck().run()
-    page.button(key="run_jobs").click().run()
-    assert "result" in page.session_state and page.get("download_button")
-    page.checkbox(key="job_tighten").uncheck().run()
-    assert "result" not in page.session_state and not page.get("download_button")
-    page.button(key="run_jobs").click().run()
-    assert "result" in page.session_state
-    page.number_input(key="param_ambiguity_threshold").set_value(0.2).run()
-    assert "result" not in page.session_state
-
-
-def test_rejecting_every_recommendation_matches_the_run_without_spectra(monkeypatch):
-    monkeypatch.setattr(prepare_view, "ACCEPT_CONFIDENCE", 2.0)
-    page = at_prepare()
-    page.button(key="run_jobs").click().run()
-    page.button(key="apply_decisions").click().run()
-    rejected = page.session_state["result"]
-    assert rejected.accepted == ()
-    page.checkbox(key="job_spectra").uncheck().run()
-    page.button(key="run_jobs").click().run()
-    plain = page.session_state["result"]
-    assert rejected.prepared.drop(columns="analyst_flag", errors="ignore").equals(
-        plain.prepared.drop(columns="analyst_flag", errors="ignore")
-    )
-
-
-def test_spectra_review_lists_recommendations():
-    page = at_prepare()
-    page.button(key="run_jobs").click().run()
-    recs = page.session_state["review"]["recs"]
-    assert len(recs) > 0 and page.get("data_editor") is not None
 
 
 def sql(page, text, mode):
@@ -247,23 +133,6 @@ def test_custom_sql_replace_add_restore_and_errors():
     assert not page.exception
 
 
-def test_custom_sql_scope_is_recorded_in_the_manifest(monkeypatch):
-    seen = {}
-    original = pipeline.manifest_bytes
-    monkeypatch.setattr(
-        pipeline, "manifest_bytes", lambda m: seen.update(m=m) or original(m)
-    )
-    page = workspace()
-    page.button(key="open_query").click().run()
-    text = "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000"
-    sql(page, text, "Replace list")
-    page.button(key="prepare_result").click().run()
-    page.button(key="run_jobs").click().run()
-    page.button(key="apply_decisions").click().run()
-    scope = seen["m"]["scope"]
-    assert scope["query_origin"] == "Custom SQL" and scope["custom_sql"] == text
-
-
 REGION_EOBS = {
     "germany": ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"],
     "kaliningrad": ["EOB-KG1", "EOB-KG2"],
@@ -276,22 +145,19 @@ def deck_json(page):
     return json.loads(page.get("deck_gl_json_chart")[0].proto.json)
 
 
-@pytest.mark.parametrize("region", REGION_EOBS)
-def test_every_region_renders_an_offline_map(region):
+def test_every_region_renders_an_offline_map():
     page = workspace()
-    page.segmented_control(key="scope_region").set_value(region).run()
-    assert not page.exception
-    deck = deck_json(page)
-    assert deck["mapStyle"] == "__MAP_STYLE__"
-    assert "http" not in json.dumps(deck)
-    pills = page.button_group(key=f"scope_eobs_{region}")
-    assert pills.options == [
-        f"{code} · {emitter_db.eobs(region_id=region).set_index('eob_id').label[code]}"
-        for code in REGION_EOBS[region]
-    ]
-    expected = DEFAULT if region == "germany" else REGION_EOBS[region]
-    assert pills.value == expected
-    assert len(page.dataframe[0].value) == len(emitter_db.emitters(expected))
+    for region, eob_ids in REGION_EOBS.items():
+        page.segmented_control(key="scope_region").set_value(region).run()
+        assert not page.exception, region
+        deck = deck_json(page)
+        assert deck["mapStyle"] == "__MAP_STYLE__", region
+        assert "http" not in json.dumps(deck), region
+        pills = page.button_group(key=f"scope_eobs_{region}")
+        assert [o.split(" · ")[0] for o in pills.options] == eob_ids
+        expected = DEFAULT if region == "germany" else eob_ids
+        assert pills.value == expected, region
+        assert len(page.dataframe[0].value) == len(emitter_db.emitters(expected))
 
 
 def test_romania_query_and_region_switch_clears_it():
@@ -305,22 +171,3 @@ def test_romania_query_and_region_switch_clears_it():
     assert "query_rows" not in page.session_state
     page.segmented_control(key="scope_region").set_value("romania").run()
     assert page.button_group(key="scope_eobs_romania").value == REGION_EOBS["romania"]
-
-
-def test_full_workflow_in_another_region(monkeypatch):
-    seen = {}
-    original = pipeline.manifest_bytes
-    monkeypatch.setattr(
-        pipeline, "manifest_bytes", lambda m: seen.update(m=m) or original(m)
-    )
-    page = workspace()
-    page.segmented_control(key="scope_region").set_value("kaliningrad").run()
-    page.button(key="open_query").click().run()
-    page.button(key="prepare_result").click().run()
-    page.button(key="run_jobs").click().run()
-    page.button(key="apply_decisions").click().run()
-    assert not page.exception
-    assert len(page.get("download_button")) == 5
-    scope = seen["m"]["scope"]
-    assert scope["region_id"] == "kaliningrad"
-    assert scope["eob_ids"] == REGION_EOBS["kaliningrad"]

@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -34,6 +33,20 @@ def sites():
             _site("s6", "SA-8", 51.3, 9.5, 15.0, ["EOB-C", "EOB-E"]),
         ]
     )
+
+
+REGION_VIEWS = {
+    "germany": ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"],
+    "kaliningrad": ["EOB-KG1", "EOB-KG2"],
+    "romania": ["EOB-RO1", "EOB-RO2"],
+    "baltics": ["EOB-BA1", "EOB-BA2"],
+}
+REGION_CENTRES = {
+    "germany": (51.2, 10.4),
+    "kaliningrad": (54.6, 21.3),
+    "romania": (45.9, 25.0),
+    "baltics": (57.4, 26.0),
+}
 
 
 def layers(deck):
@@ -72,9 +85,6 @@ def test_rings_skip_zero_range_and_unselected(sites):
     assert ring["radiusUnits"] == "meters"
     assert {r["site_id"]: r["radius_m"] for r in ring["data"]}["s1"] == 24000.0
     assert all(r["ring_fill"][3] < 80 for r in ring["data"])
-
-
-def test_no_selection_has_no_rings(sites):
     by_id = layers(threat_map(sites, []))
     assert by_id["threat-rings"]["data"] == []
     assert len(by_id["unselected-sites"]["data"]) == len(sites)
@@ -94,9 +104,10 @@ def test_highlight(sites):
 
 
 def test_palette_distinct_stable():
-    eobs = ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"]
-    colors = eob_colors(eobs)
-    assert len({tuple(c) for c in colors.values()}) == 5
+    for eobs in REGION_VIEWS.values():
+        colors = eob_colors(eobs)
+        assert len({tuple(c) for c in colors.values()}) == len(eobs), eobs
+    colors = eob_colors(REGION_VIEWS["germany"])
     assert colors["EOB-C"] == eob_colors(["EOB-C"])["EOB-C"]
     for r, g, b in colors.values():
         assert max(r, g, b) >= 150  # readable on #0d1117
@@ -123,90 +134,16 @@ def test_offline_only(sites):
     assert "http" not in text
 
 
-def test_geo_assets():
+def test_geo_assets_are_small_offline_and_cover_every_region():
     total = 0
-    for name in ("countries", "germany_states", "rivers", "lakes"):
-        path = GEO_DIR / f"{name}.geojson"
+    for path in GEO_DIR.iterdir():
+        assert path.suffix in {".geojson", ".md"}, path
+        text = path.read_text(encoding="utf-8")
         total += path.stat().st_size
-        assert json.loads(path.read_text())["type"] == "FeatureCollection"
+        if path.suffix == ".geojson":
+            assert json.loads(text)["type"] == "FeatureCollection", path
+            assert "http" not in text, path
     assert total < 1_500_000
-    countries = json.loads((GEO_DIR / "countries.geojson").read_text())
-    assert "DEU" in {f["properties"]["ADM0_A3"] for f in countries["features"]}
-
-
-def test_streamlit_accepts_deck(sites):
-    from streamlit.testing.v1 import AppTest
-
-    def script():
-        import pandas as pd
-        import streamlit as st
-
-        from radar_rebels.threat_map import threat_map
-
-        frame = pd.DataFrame(
-            [
-                {
-                    "site_id": "a",
-                    "label": "A",
-                    "system_id": "s",
-                    "designator": "SA-6",
-                    "system_name": "Kub",
-                    "category": "SAM",
-                    "lat": 51.0,
-                    "lon": 10.0,
-                    "threat_range_km": 20.0,
-                    "eob_ids": ("EOB-N",),
-                }
-            ]
-        )
-        st.pydeck_chart(threat_map(frame, ["EOB-N"]), height=400)
-
-    app = AppTest.from_function(script).run()
-    assert not app.exception
-
-
-def test_real_sites_inside_germany():
-    emitter_db = pytest.importorskip("radar_rebels.emitter_db")
-    if not Path(emitter_db.DATABASE).exists():
-        pytest.skip("emitter database not built")
-    frame = emitter_db.sites(region_id="germany")
-    assert len(frame)
-    assert frame["lat"].between(47.2, 55.1).all()
-    assert frame["lon"].between(5.8, 15.1).all()
-    deck = threat_map(frame, ["EOB-N", "EOB-S"])
-    assert json.loads(deck.to_json())["mapStyle"] == "__MAP_STYLE__"
-
-
-REGION_BOUNDS = {  # (lat_min, lat_max, lon_min, lon_max): region plus neighbours
-    "germany": (47.2, 55.1, 5.8, 15.1),
-    "kaliningrad": (53.5, 55.5, 19.5, 24.0),
-    "romania": (43.5, 48.3, 20.2, 29.7),
-    "baltics": (55.5, 59.7, 21.5, 28.3),
-}
-
-
-@pytest.mark.parametrize("region", REGION_BOUNDS)
-def test_region_sites_inside_bounds(region):
-    from radar_rebels import emitter_db
-
-    frame = emitter_db.sites(region_id=region)
-    lat_lo, lat_hi, lon_lo, lon_hi = REGION_BOUNDS[region]
-    assert len(frame)
-    assert frame["lat"].between(lat_lo, lat_hi).all()
-    assert frame["lon"].between(lon_lo, lon_hi).all()
-    deck = threat_map(frame, list(emitter_db.eobs(region_id=region).eob_id))
-    assert json.loads(deck.to_json())["mapStyle"] == "__MAP_STYLE__"
-
-
-REGION_VIEWS = {
-    "germany": (51.2, 10.4, ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"]),
-    "kaliningrad": (54.6, 21.3, ["EOB-KG1", "EOB-KG2"]),
-    "romania": (45.9, 25.0, ["EOB-RO1", "EOB-RO2"]),
-    "baltics": (57.4, 26.0, ["EOB-BA1", "EOB-BA2"]),
-}
-
-
-def test_geo_countries_and_bounds():
     countries = json.loads((GEO_DIR / "countries.geojson").read_text())
     codes = {f["properties"]["ADM0_A3"] for f in countries["features"]}
     assert {
@@ -234,7 +171,7 @@ def test_geo_countries_and_bounds():
     ]
     lon_lo, lon_hi = min(p[0] for p in pts), max(p[0] for p in pts)
     lat_lo, lat_hi = min(p[1] for p in pts), max(p[1] for p in pts)
-    for lat, lon, _ in REGION_VIEWS.values():
+    for lat, lon in REGION_CENTRES.values():
         assert lon_lo < lon - 3 and lon + 3 < lon_hi
         assert lat_lo < lat - 2 and lat + 2 < lat_hi
 
@@ -259,25 +196,6 @@ def test_view_and_focus_parameters(sites):
     }
     assert focus == {"RUS", "POL"}
     assert "DEU" in neighbours and not focus & neighbours
-
-
-@pytest.mark.parametrize("region", REGION_VIEWS)
-def test_region_colours_distinct(region):
-    eobs = REGION_VIEWS[region][2]
-    colors = eob_colors(eobs)
-    assert len({tuple(c) for c in colors.values()}) == len(eobs)
-    assert set(eob_colors([e for v in REGION_VIEWS.values() for e in v[2]])) >= set(
-        eobs
-    )
-
-
-def test_geo_dir_guard():
-    for path in GEO_DIR.iterdir():
-        assert path.suffix in {".geojson", ".md"}, path
-        text = path.read_text(encoding="utf-8")
-        if path.suffix == ".geojson":
-            json.loads(text)
-            assert "http" not in text
 
 
 # ---------------------------------------------------------------- altitude rings

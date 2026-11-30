@@ -233,42 +233,7 @@ def test_outside_bounds_counts_intercepts_beyond_the_box(chart_modes):
     }
 
 
-def test_reliability_and_dates_read_well():
-    assert query_view.reliability_text("B2") == "B2 · usually reliable, probably true"
-    assert query_view.reliability_text(None) == "unrated"
-    assert query_view.date_text("2025-06-11", "2026-06-11").startswith("11 Jun 2025")
-    assert "365 days" in query_view.date_text("2025-06-11", "2026-06-11")
-    assert query_view.date_text(None) == "unknown"
-
-
 # ------------------------------------------------------------- query: views
-
-
-def test_query_shows_health_card_before_overlap():
-    page = query_page()
-    labels = [m.label for m in page.metric]
-    for label in (
-        "Duplicate records",
-        "Thin modes",
-        "Estimated outliers",
-        "Stale records",
-        "Low reliability",
-    ):
-        assert label in labels
-    bodies = htmls(page)
-    order = [
-        next(i for i, b in enumerate(bodies) if f"<h2>{title}</h2>" in b)
-        for title in ("Query result", "Data health", "Spectral overlap")
-    ]
-    assert order == sorted(order)
-    assert any('class="health-issues"' in b for b in bodies)
-
-
-def test_modes_table_has_provenance_columns():
-    page = query_page()
-    modes = page.dataframe[0].value
-    assert {"last_observed", "source_reliability"} <= set(modes.columns)
-    assert pd.api.types.is_datetime64_any_dtype(modes.last_observed)
 
 
 def test_default_drilldown_shows_the_top_pair():
@@ -322,13 +287,11 @@ def _ordered(drill, pair):
     return [next(m for m in pair if f"({m})" in name) for name in domain]
 
 
-@pytest.mark.parametrize(
-    "subset", [("SA-21", "SA-11"), ("SA-21", "EW-S"), ("EW-V", "SA-6"), ("SA-20",)]
-)
-def test_palette_of_a_pair_matches_the_full_palette(subset):
+def test_palette_of_a_pair_matches_the_full_palette():
     full = spectrum_chart.system_palette(emitter_db.sites().designator.unique())
-    part = spectrum_chart.system_palette(subset)
-    assert {d: part[d] for d in subset} == {d: full[d] for d in subset}
+    for subset in (("SA-21", "SA-11"), ("EW-V", "SA-6"), ("SA-20",)):
+        part = spectrum_chart.system_palette(subset)
+        assert {d: part[d] for d in subset} == {d: full[d] for d in subset}
     assert full["SA-21"] == spectrum_chart.system_palette(["S-400"])["S-400"]
     assert full["SA-21"] != full["SA-6"]
 

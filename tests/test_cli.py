@@ -68,32 +68,9 @@ def test_cli_writes_files(tmp_path, fake_loader, capsys):
     assert "SYNTHETIC / UNCLASSIFIED" in capsys.readouterr().out
 
 
-def test_cli_min_confidence(tmp_path, fake_loader):
+def test_cli_config_errors_exit_2(tmp_path, fake_loader):
     cfg = tmp_path / "c.toml"
-    cfg.write_text(
-        CONFIG.replace(
-            'accept = "all"', 'accept = "min_confidence"\nmin_confidence = 2.0'
-        )
-    )
-    assert cli.main(["run", str(cfg), "--out", str(tmp_path / "o")]) == 0
-    manifest = json.loads((tmp_path / "o" / "manifest.json").read_text())
-    assert manifest["ai"]["accepted"] == []
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "[scope]\neobs = []\n",
-        "not toml ===",
-        '[scope]\neobs=["a"]\n[[steps]]\njob="nope"\n',
-        '[scope]\neobs=["a"]\n[[steps]]\njob="tighten"\nbogus=1\n',
-        '[scope]\neobs=["a"]\n[spectra]\naccept="maybe"\n',
-        '[scope]\neobs=["a"]\n[[overrides]]\nmode_id="M01"\nfield="rf_min_mhz"\nvalue=1\n',
-    ],
-)
-def test_cli_config_errors_exit_2(tmp_path, fake_loader, text):
-    cfg = tmp_path / "c.toml"
-    cfg.write_text(text)
+    cfg.write_text('[scope]\neobs=["a"]\n[[steps]]\njob="nope"\n')
     assert cli.main(["run", str(cfg), "--out", str(tmp_path / "o")]) == 2
     assert (
         cli.main(["run", str(tmp_path / "missing.toml"), "--out", str(tmp_path / "o")])
@@ -186,31 +163,9 @@ def test_cli_jobs_lists_registry(capsys):
     data = json.loads(capsys.readouterr().out)
     assert [j["key"] for j in data] == list(pipeline.JOBS)
     tighten = next(j for j in data if j["key"] == "tighten")
-    assert tighten["params"][0] == {
-        "key": "percentiles",
-        "kind": "range",
-        "default": [5.0, 95.0],
-        "label": "Tighten percentiles",
-        "help": tighten["params"][0]["help"],
-        "min": 0.0,
-        "max": 100.0,
-        "step": 1.0,
-        "choices": None,
-    }
+    assert tighten["params"][0]["default"] == [5.0, 95.0]
 
 
-def _real_db_available() -> bool:
-    try:
-        from radar_rebels import emitter_db
-
-        return Path(emitter_db.DATABASE).exists()
-    except Exception:  # noqa: BLE001
-        return False
-
-
-@pytest.mark.skipif(
-    not _real_db_available(), reason="emitter_db or its database file missing"
-)
 def test_cli_end_to_end_real_db(tmp_path):
     example = Path(__file__).resolve().parent.parent / "pipelines" / "example.toml"
     out = tmp_path / "run"

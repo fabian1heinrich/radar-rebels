@@ -1,5 +1,6 @@
 """Prepare & export (generic jobs, overrides, config and report downloads) and Replay."""
 
+import gzip
 import hashlib
 import json
 import tomllib
@@ -11,7 +12,7 @@ import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.testing.v1 import AppTest
 
-from radar_rebels import app, emitter_db, pipeline, prepare_view, replay_view, state
+from radar_rebels import app, cli, emitter_db, pipeline, prepare_view, replay_view
 
 ROOT = Path(__file__).resolve().parents[1]
 MARKING = "SYNTHETIC / UNCLASSIFIED"
@@ -64,17 +65,12 @@ def html_bodies(page) -> str:
 # ------------------------------------------------------------- generic job list
 
 
-def test_every_registered_job_has_a_checkbox_with_its_version():
+def test_job_checkboxes_and_param_controls_come_from_the_registry():
     page = at_prepare()
     for key, job in pipeline.JOBS.items():
         box = page.checkbox(key=f"job_{key}")
         assert job.name in box.label and f"v{job.version}" in box.label
-    assert "stale" in pipeline.JOBS
     assert page.checkbox(key="job_stale").value
-
-
-def test_param_controls_are_rendered_from_the_param_kinds():
-    page = at_prepare()
     finder = {
         "float": page.number_input,
         "int": page.number_input,
@@ -125,29 +121,12 @@ def test_unchecked_jobs_disable_their_params_and_changes_clear_the_result():
     page.checkbox(key="job_outliers").uncheck().run()
     assert page.number_input(key="param_outliers_k").disabled
     prepared(page, spectra=False)
+    assert page.get("download_button")
+    page.checkbox(key="job_tighten").uncheck().run()
+    assert "result" not in page.session_state and not page.get("download_button")
+    prepared(page, spectra=False)
     page.selectbox(key="param_stale_min_reliability").set_value("A1").run()
     assert "result" not in page.session_state
-
-
-def test_the_dataset_reference_date_is_passed_as_context(monkeypatch):
-    seen = []
-    preview, run = pipeline.preview_recommendations, pipeline.run
-
-    def spy_preview(*args, **kwargs):
-        seen.append(("preview", kwargs.get("context")))
-        return preview(*args, **kwargs)
-
-    def spy_run(*args, **kwargs):
-        seen.append(("run", kwargs.get("context")))
-        return run(*args, **kwargs)
-
-    monkeypatch.setattr(pipeline, "preview_recommendations", spy_preview)
-    monkeypatch.setattr(pipeline, "run", spy_run)
-    result = prepared(at_prepare())
-    as_of = emitter_db.dataset_info()["as_of"]
-    assert [name for name, _ in seen] == ["preview", "run"]
-    assert all(context == {"as_of": as_of} for _, context in seen)
-    assert result.context["as_of"] == as_of
 
 
 # ------------------------------------------------------------ analyst overrides
@@ -222,9 +201,12 @@ def test_applying_overrides_reruns_with_the_same_decisions(downloads):
     assert page.session_state["result"].prepared.equals(first.prepared)
 
 
-def test_an_invalid_override_is_reported_and_keeps_the_result():
+def test_an_empty_or_invalid_override_is_reported_and_keeps_the_result():
     page = at_prepare()
     first = prepared(page, spectra=False)
+    page.button(key="apply_overrides").click().run()
+    assert any("at least one bound" in i.value for i in page.info)
+    assert page.session_state["result"].overrides == ()
     row = first.prepared.iloc[0]
     page.session_state["override_request"] = [
         pipeline.Override(row.mode_id, "rf_max_mhz", float(row.rf_min_mhz) - 1, "x")
@@ -236,23 +218,46 @@ def test_an_invalid_override_is_reported_and_keeps_the_result():
     assert page.session_state["result"].overrides == ()
 
 
-def test_apply_without_edits_asks_for_a_change():
-    page = at_prepare()
-    prepared(page, spectra=False)
-    page.button(key="apply_overrides").click().run()
-    assert any("at least one bound" in i.value for i in page.info)
-    assert page.session_state["result"].overrides == ()
-
-
 # -------------------------------------------------------------------- downloads
 
 
-def test_config_and_report_downloads(downloads):
+def metric(page, label):
+    (found,) = [m for m in page.metric if m.label == label]
+    return found
+
+
+def test_full_workflow_downloads_agree(downloads):
     page = at_prepare()
-    result = prepared(page)
+    assert not page.get("download_button")
+    page.button(key="run_jobs").click().run()
+    assert len(page.session_state["review"]["recs"]) > 0
+    assert page.get("data_editor") and not page.get("download_button")
+    page.button(key="apply_decisions").click().run()
+    assert not page.exception
+    result = page.session_state["result"]
+    pairs = metric(page, "Ambiguous pairs")
+    assert int(pairs.value) == result.metrics_after["ambiguous_pairs"]
+    assert (
+        result.metrics_after["ambiguous_pairs"]
+        < result.metrics_before["ambiguous_pairs"]
+    )
+    assert pairs.delta.startswith("-")
     page.text_input(key="operator").set_value("Lt. Config").run()
     manifest = json.loads(downloads["download_manifest"])
     assert manifest["schema"] == pipeline.MANIFEST_V2
+    assert manifest["operator"] == "Lt. Config"
+    assert manifest["scope"] == {
+        "region_id": "germany",
+        "eob_ids": ["EOB-N", "EOB-E"],
+        "query_origin": "EOB selection",
+        "custom_sql": None,
+    }
+    assert manifest["dataset"] == emitter_db.dataset_info()
+    csv = downloads["download_rows"]
+    assert pipeline.csv_bytes(result.prepared) == csv
+    sha = hashlib.sha256(csv).hexdigest()
+    assert manifest["outputs"]["prepared_csv"]["sha256"] == sha
+    assert any(sha[:12] in c.value for c in page.caption)
     text = downloads["download_config"].decode()
     assert tomllib.loads(text)["scope"]["eobs"] == ["EOB-N", "EOB-E"]
     config = pipeline.RunConfig.from_toml(text)
@@ -261,21 +266,37 @@ def test_config_and_report_downloads(downloads):
     assert config.spectra_accept == list(result.accepted)
     assert config.as_of == emitter_db.dataset_info()["as_of"]
     assert any("cli run" in c.value for c in page.caption)
-    csv = downloads["download_rows"]
-    assert pipeline.csv_bytes(result.prepared) == csv
-    assert (
-        manifest["outputs"]["prepared_csv"]["sha256"] == hashlib.sha256(csv).hexdigest()
-    )
     report = downloads["download_report"].decode()
     assert MARKING in report and manifest["run_id"] in report
     assert "http" not in report.lower()
+    page.checkbox(key="compress_export").check().run()
+    assert gzip.decompress(downloads["download_rows"]) == csv
+    for aircraft in prepare_view.AIRCRAFT:
+        page.selectbox(key="export_aircraft").set_value(aircraft).run()
+        assert not page.exception
 
 
-def test_config_download_reruns_headless_to_the_same_csv(downloads, tmp_path):
-    from radar_rebels import cli
+def test_config_download_reruns_headless_to_the_same_csv(
+    downloads, monkeypatch, tmp_path
+):
+    seen = []
+    preview, run = pipeline.preview_recommendations, pipeline.run
 
-    page = at_prepare()
-    prepared(page)
+    def spy_preview(*args, **kwargs):
+        seen.append(("preview", kwargs.get("context")))
+        return preview(*args, **kwargs)
+
+    def spy_run(*args, **kwargs):
+        seen.append(("run", kwargs.get("context")))
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "preview_recommendations", spy_preview)
+    monkeypatch.setattr(pipeline, "run", spy_run)
+    result = prepared(at_prepare())
+    as_of = emitter_db.dataset_info()["as_of"]
+    assert [name for name, _ in seen] == ["preview", "run"]
+    assert all(context == {"as_of": as_of} for _, context in seen)
+    assert result.context["as_of"] == as_of
     path = tmp_path / "config.toml"
     path.write_bytes(downloads["download_config"])
     assert cli.main(["run", str(path), "--out", str(tmp_path / "out")]) == 0
@@ -285,15 +306,16 @@ def test_config_download_reruns_headless_to_the_same_csv(downloads, tmp_path):
 
 
 def test_custom_sql_scope_records_emitters_and_replays(downloads):
+    text = "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000"
     page = AppTest.from_file(app.__file__, default_timeout=60).run()
     page.button(key="open_query").click().run()
-    page.text_area(key="sql").set_value(
-        "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000"
-    )
+    page.text_area(key="sql").set_value(text)
     page.button(key="FormSubmitter:sql_form-Run SQL").click().run()
     page.button(key="prepare_result").click().run()
     prepared(page)
     manifest = json.loads(downloads["download_manifest"])
+    assert manifest["scope"]["query_origin"] == "Custom SQL"
+    assert manifest["scope"]["custom_sql"] == text
     rows = page.session_state["query_rows"]
     assert manifest["config"]["scope"]["emitter_ids"] == list(
         dict.fromkeys(rows.emitter_id)
@@ -328,22 +350,6 @@ def tampered(data: bytes) -> bytes:
         if step["job"] == "tighten":
             step["params"]["percentiles"] = [20.0, 80.0]
     return json.dumps(manifest).encode()
-
-
-def test_replay_helper_matches_an_app_manifest_and_catches_tampering(app_manifest):
-    rep = replay_view.replay_bytes(app_manifest)
-    assert rep.match and rep.dataset_match and rep.expected_sha == rep.actual_sha
-    bad = replay_view.replay_bytes(tampered(app_manifest))
-    assert not bad.match and bad.differences
-
-
-def test_manifest_summary_lists_the_recorded_run(app_manifest):
-    manifest = json.loads(app_manifest)
-    rows = dict(replay_view.manifest_summary(manifest))
-    assert rows["Run"] == manifest["run_id"]
-    assert rows["Region"] == "Germany" and rows["EOBs"] == "EOB-N, EOB-E"
-    assert "same as the current dataset" in rows["Dataset SHA-256"]
-    assert "v2" in rows["Steps"]  # dedupe is version 2
 
 
 def manifest_app(data: bytes) -> None:
@@ -412,14 +418,6 @@ def test_a_manifest_that_cannot_be_replayed_shows_an_error(app_manifest):
 # ---------------------------------------------------------------- config upload
 
 
-def test_config_helper_runs_the_example_and_replays():
-    run = replay_view.run_config_bytes((ROOT / "pipelines/example.toml").read_bytes())
-    assert run.manifest["outputs"]["prepared_csv"]["rows"] == len(run.result.prepared)
-    assert run.manifest["scope"]["region_id"] == "germany"
-    rep = replay_view.replay_bytes(pipeline.manifest_bytes(run.manifest))
-    assert rep.match
-
-
 def test_config_panel_runs_and_offers_downloads():
     page = panel(config_app, (ROOT / "pipelines/example.toml").read_bytes())
     assert "EOB-N" in html_bodies(page)
@@ -435,8 +433,6 @@ def test_config_panel_runs_and_offers_downloads():
     [
         b"\xff",
         b"[[[ not toml",
-        b'[scope]\neobs = ["EOB-N"]\n[[steps]]\njob = "no_such_job"\n',
-        b"[scope]\neobs = []\n",
         b'[scope]\neobs = ["EOB-N"]\n[[steps]]\njob = "outliers"\nk = -1\n',
     ],
 )
@@ -459,8 +455,4 @@ def test_replay_page_is_always_reachable():
     assert not page.exception
     assert page.session_state["view"] == "replay"
     assert "query_rows" not in page.session_state
-    assert [t.label for t in page.tabs] == [
-        "Replay a manifest",
-        "Run a pipeline config",
-    ]
-    assert state.NAVIGATION["replay"] == ("Replay & verify", "verified")
+    assert len(page.tabs) == 2

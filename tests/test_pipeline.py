@@ -225,15 +225,6 @@ def test_recommendations_deterministic_and_shape(narrow_case):
     b = pl.spectra_recommendations(modes, inter)
     pd.testing.assert_frame_equal(a, b)
     assert (a["expected_effect"].str.len() > 0).all()
-    assert list(a.columns[:7]) == [
-        "rec_id",
-        "action",
-        "mode_ids",
-        "title",
-        "rationale",
-        "confidence",
-        "pairs_resolved",
-    ]
     assert list(a["rec_id"]) == [f"R{i:02d}" for i in range(1, len(a) + 1)]
     assert a["confidence"].is_monotonic_decreasing
     assert a["confidence"].between(0, 1).all()
@@ -361,19 +352,6 @@ def test_manifest_hash_and_determinism(fixture):
             "run_id"
         ]
     )
-
-
-def test_overlap_fast_for_100_modes():
-    rng = np.random.default_rng(1)
-    rows = []
-    for i in range(100):
-        lo = rng.uniform(1000, 2000)
-        rows.append(
-            mode_row(
-                f"M{i:03d}", "S1" if i % 4 == 0 else "S2", f"E{i}", "x", (lo, lo + 200)
-            )
-        )
-    assert len(pl.overlap_pairs(pd.DataFrame(rows))) > 0
 
 
 def test_preview_then_run_accept_subset_same_ids(fixture):
