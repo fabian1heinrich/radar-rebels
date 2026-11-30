@@ -19,15 +19,7 @@
   },
   "customizations": {
     "vscode": {
-      "extensions": ["ms-python.python", "charliermarsh.ruff"],
-      "settings": {
-        "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
-        "python.testing.pytestEnabled": true,
-        "[python]": {
-          "editor.defaultFormatter": "charliermarsh.ruff",
-          "editor.formatOnSave": true
-        }
-      }
+      "extensions": ["ms-python.python", "charliermarsh.ruff"]
     }
   }
 }
