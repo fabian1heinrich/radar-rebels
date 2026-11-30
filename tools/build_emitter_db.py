@@ -8,13 +8,18 @@ are not tuned to any real system. Only public system designators and names are u
 
 import sqlite3
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 
 SEED = 20260611
-DATASET_VERSION = "1.0"
+DATASET_VERSION = "1.1"
 GENERATED_ON = "2026-06-11"
+# Reference date for data age; records last observed more than STALE_AFTER_DAYS
+# before it count as stale.
+AS_OF = "2026-06-11"
+STALE_AFTER_DAYS = 730
 CLASSIFICATION = "SYNTHETIC / UNCLASSIFIED"
 DEFAULT_OUTPUT = (
     Path(__file__).resolve().parents[1] / "src/radar_rebels/assets/emitters.sqlite"
@@ -27,7 +32,9 @@ CREATE TABLE systems (
     designator TEXT NOT NULL,
     name TEXT NOT NULL,
     category TEXT NOT NULL,
-    threat_range_km REAL NOT NULL CHECK (threat_range_km >= 0)
+    threat_range_km REAL NOT NULL CHECK (threat_range_km >= 0),
+    antenna_height_m REAL NOT NULL CHECK (antenna_height_m > 0),
+    max_altitude_m REAL NOT NULL CHECK (max_altitude_m > 0)
 );
 CREATE TABLE emitters (
     emitter_id TEXT PRIMARY KEY,
@@ -49,6 +56,9 @@ CREATE TABLE modes (
     pri_max_us REAL NOT NULL,
     erp_dbw REAL NOT NULL CHECK (erp_dbw > 0),
     scan TEXT NOT NULL,
+    last_observed TEXT NOT NULL
+        CHECK (date(last_observed) IS NOT NULL AND date(last_observed) = last_observed),
+    source_reliability TEXT NOT NULL CHECK (source_reliability GLOB '[A-F][1-6]'),
     CHECK (rf_min_mhz < rf_max_mhz),
     CHECK (pw_min_us < pw_max_us),
     CHECK (pri_min_us < pri_max_us)
@@ -112,6 +122,15 @@ SYSTEMS = [
     ("ews", "EW-S", "EW radar (S-band)", "Early warning", 0.0),
 ]
 
+# Synthetic per-category ranges for the antenna height (m) and the engagement
+# ceiling (m) of a system: illustrative orders of magnitude, not real values.
+CATEGORY_PROFILES = {
+    "SHORAD": ((4.0, 9.0), (3000.0, 6000.0)),
+    "Medium-range SAM": ((6.0, 14.0), (12000.0, 22000.0)),
+    "Long-range SAM": ((15.0, 30.0), (25000.0, 30000.0)),
+    "Early warning": ((18.0, 35.0), (30000.0, 30000.0)),
+}
+
 TA, FC, MG, EW = (
     "Target acquisition",
     "Fire control",
@@ -150,6 +169,11 @@ EMITTERS = [
 
 # (emitter_id, code, mode name, rf MHz, pw us, pri us, erp dBW, scan): synthetic centres.
 # Several modes of different systems are deliberately clustered to create ambiguity.
+# Round 3 moved two RF centres so that every EOB keeps a narrowable overlap that does
+# not depend on how dedupe resolves the Register B duplicates (only these two modes'
+# intercepts and bounds changed; all other values are unchanged):
+#   SA22-TA-ACQ 4650 -> 6020 MHz: grazes SA11-TA-ACQ (EOB-E, -W, -KG2, -RO2, -BA2)
+#   SA17-MG-GDN 12600 -> 13220 MHz: grazes SA6-MG-GDN (EOB-E, -S, -RO1, -BA1)
 MODES = [
     ("SA6-TA", "SRCH", "Search", 2850, 24, 3300, 84, "Circular"),
     ("SA6-TA", "ACQ", "Acquisition", 2910, 12, 1800, 80, "Sector"),
@@ -179,10 +203,10 @@ MODES = [
     ("SA17-TA", "ACQ", "Acquisition", 6600, 9, 1700, 80, "Sector"),
     ("SA17-FC", "TRK", "Track", 15370, 0.42, 225, 78, "Track-while-scan"),
     ("SA17-FC", "ENG", "Engage", 14700, 0.7, 310, 76, "Electronic"),
-    ("SA17-MG", "GDN", "Guidance", 12600, 5, 1000, 57, "Electronic"),
+    ("SA17-MG", "GDN", "Guidance", 13220, 5, 1000, 57, "Electronic"),
     ("SA17-MG", "UPL", "Uplink", 12950, 2.8, 640, 54, "Electronic"),
     ("SA22-TA", "SRCH", "Search", 5519, 8.3, 1520, 82, "Electronic"),
-    ("SA22-TA", "ACQ", "Acquisition", 4650, 4.5, 1100, 79, "Electronic"),
+    ("SA22-TA", "ACQ", "Acquisition", 6020, 4.5, 1100, 79, "Electronic"),
     ("SA22-FC", "TRK", "Track", 12080, 0.82, 345, 74, "Track-while-scan"),
     ("SA22-FC", "ENG", "Engage", 11700, 1.3, 430, 72, "Electronic"),
     ("SA20-TA", "SRCH", "Search", 3320, 32, 3650, 92, "Sector"),
@@ -212,6 +236,36 @@ DUPLICATES = [
     ("SA17-FC", "TRK"),
     ("SA20-TA", "SRCH"),
 ]
+
+# Provenance of each duplicated mode as ((Register A), (Register B)), each given as
+# (admiralty reliability code, days before AS_OF it was last observed). The pairs
+# give the dedupe step a real choice: in four pairs one record is clearly better
+# (a better reliability letter, or the other one is stale): two Register B records
+# are newer and more reliable, two are older and worse. In the last two pairs the
+# letters match and neither is stale, so dedupe falls back to the union: one
+# Register B record is newer but less credible, one more credible but older.
+DUPLICATE_PROVENANCE = {
+    ("SA6-FC", "TRK"): (("C3", 410), ("B2", 58)),  # B newer and more reliable
+    ("SA11-TA", "SRCH"): (("B2", 95), ("D4", 905)),  # B older (stale) and worse
+    ("SA13-TA", "SRCH"): (("C3", 540), ("B2", 41)),  # B newer and more reliable
+    ("SA15-TA", "SRCH"): (("B2", 120), ("C4", 610)),  # B older and worse
+    ("SA17-FC", "TRK"): (("B2", 300), ("B3", 33)),  # B newer but less credible
+    ("SA20-TA", "SRCH"): (("C3", 88), ("C2", 655)),  # B more credible but older
+}
+# Further stale records (beyond the stale Register B record above). Together they
+# reach every EOB: SA-22 is in all but EOB-RO1, which has SA-6 and EW-V.
+STALE_MODES = {"SA22-FC-ENG", "SA6-TA-ACQ", "EWV-1-LR", "SA13-FC-RNG", "SA20-MG-UPL"}
+# Further low-reliability records (letter D-F or digit 4-6); SA-17 covers EOB-RO1.
+LOW_RELIABILITY_MODES = {"SA22-TA-ACQ": "D3", "SA17-MG-UPL": "C5", "EWS-1-HI": "E2"}
+# Codes of the ordinary records: mostly B2 / C2 / C3.
+COMMON_RELIABILITY = {
+    "B2": 0.35,
+    "C2": 0.25,
+    "C3": 0.2,
+    "B3": 0.1,
+    "A2": 0.05,
+    "C1": 0.05,
+}
 
 REGIONS = [
     ("germany", 1, "Germany", 51.2, 10.4, 5.3, "DEU"),
@@ -512,10 +566,49 @@ def _intercepts(rng, rf: float, pw: float, pri: float):
     return rf_v, np.clip(pw_v, 0.1, 60.0), np.clip(pri_v, 50.0, 10000.0), amp
 
 
+def system_profiles(rng) -> dict[str, tuple[float, float]]:
+    """Synthetic (antenna_height_m, max_altitude_m) of each system from its category."""
+    profiles = {}
+    for system_id, *_, category, _ in SYSTEMS:
+        (h0, h1), (a0, a1) = CATEGORY_PROFILES[category]
+        height = round(float(rng.uniform(h0, h1)) * 2) / 2
+        ceiling = round(float(rng.uniform(a0, a1)) / 500) * 500
+        profiles[system_id] = (height, float(ceiling))
+    return profiles
+
+
+def mode_provenance(rng, mode_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """(last_observed ISO date, source_reliability) of every mode.
+
+    Every mode draws the same number of values, so editing an override never shifts
+    the generated values of other modes.
+    """
+    as_of = date.fromisoformat(AS_OF)
+    overrides = {}
+    for (emitter_id, code), pair in DUPLICATE_PROVENANCE.items():
+        mode_id = f"{emitter_id}-{code}"
+        overrides[mode_id], overrides[f"{mode_id}-B"] = pair
+    codes, weights = zip(*COMMON_RELIABILITY.items(), strict=True)
+    result = {}
+    for mode_id in mode_ids:
+        reliability = str(rng.choice(codes, p=weights))
+        age = int(rng.integers(20, 701))
+        stale_age = int(rng.integers(STALE_AFTER_DAYS + 60, 1500))
+        if mode_id in STALE_MODES:
+            age = stale_age
+        reliability = LOW_RELIABILITY_MODES.get(mode_id, reliability)
+        reliability, age = overrides.get(mode_id, (reliability, age))
+        result[mode_id] = ((as_of - timedelta(days=age)).isoformat(), reliability)
+    return result
+
+
 def build(connection: sqlite3.Connection) -> None:
     """Create the schema and fill it with the deterministic synthetic dataset."""
     check_sites()
     rng = np.random.default_rng(SEED)
+    # A separate stream for the provenance and system profile columns, so every
+    # value drawn from ``rng`` (bounds, intercepts) stays exactly as before.
+    extra_rng = np.random.default_rng([SEED, 1])
     connection.execute("PRAGMA foreign_keys=ON")
     connection.executescript(SCHEMA)
     connection.executemany(
@@ -526,9 +619,14 @@ def build(connection: sqlite3.Connection) -> None:
             ("classification", CLASSIFICATION),
             ("generator", "tools/build_emitter_db.py"),
             ("generated_on", GENERATED_ON),
+            ("as_of", AS_OF),
         ],
     )
-    connection.executemany("INSERT INTO systems VALUES (?, ?, ?, ?, ?)", SYSTEMS)
+    profiles = system_profiles(extra_rng)
+    connection.executemany(
+        "INSERT INTO systems VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(*system, *profiles[system[0]]) for system in SYSTEMS],
+    )
     designators = {s[0]: s[1] for s in SYSTEMS}
     systems = {e[0]: e[1] for e in EMITTERS}
     connection.executemany(
@@ -602,8 +700,10 @@ def build(connection: sqlite3.Connection) -> None:
                 scan,
             )
 
+    provenance = mode_provenance(extra_rng, [row[0] for row in mode_rows])
     connection.executemany(
-        "INSERT INTO modes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", mode_rows
+        "INSERT INTO modes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [(*row, *provenance[row[0]]) for row in mode_rows],
     )
     connection.executemany(
         "INSERT INTO intercepts VALUES (?,?,?,?,?,?)", intercept_rows

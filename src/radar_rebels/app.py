@@ -1,4 +1,4 @@
-"""EOB selection, emitter database query and mission data preparation."""
+"""EOB selection, emitter query, mission data preparation and replay verification."""
 
 import html
 
@@ -8,7 +8,15 @@ from radar_rebels import state
 from radar_rebels.prepare_view import prepare_view
 from radar_rebels.presentation import MARKING, ROOT, classification_banner
 from radar_rebels.query_view import query_view
+from radar_rebels.replay_view import replay_view
 from radar_rebels.scope_view import scope_view
+
+VIEWS = {
+    "scope": scope_view,
+    "query": query_view,
+    "jobs": prepare_view,
+    "replay": replay_view,
+}
 
 
 def sidebar() -> None:
@@ -62,16 +70,14 @@ def main() -> None:
         state.clear_preparation()
     if session.get("view") not in state.NAVIGATION:
         session.view = "scope"
-    if session.view != "scope" and "query_rows" not in session:
+    if session.view not in state.STANDALONE_VIEWS and "query_rows" not in session:
         state.use_eob_query(codes)
     if session.view == "jobs" and session.query_rows.empty:
         session.view = "query"
 
     st.html(ROOT / "style.css")
     classification_banner()
-    {"scope": scope_view, "query": query_view, "jobs": prepare_view}[session.view](
-        codes
-    )
+    VIEWS[session.view](codes)
     sidebar()
 
 

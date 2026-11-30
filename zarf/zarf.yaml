@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/zarf-dev/zarf/v0.83.0/zarf.schema.json
+# Airgap package built entirely from this checkout: the image comes from the local Dockerfile and the
+# chart from charts/radar-rebels. Nothing is pulled from GHCR or any other registry.
+#
+#   zarf package create zarf --architecture amd64 --set VERSION="$(git rev-parse --short HEAD)" --confirm
+#
+# See docs/container.md (Zarf package) for deploying it.
+kind: ZarfPackageConfig
+metadata:
+  name: radar-rebels
+  description: Offline EW mission data preparation proof of concept (Streamlit). All data is SYNTHETIC / UNCLASSIFIED.
+  # Also the image tag, so each new VERSION rolls the Deployment on redeploy.
+  version: "###ZARF_PKG_TMPL_VERSION###"
+  source: https://github.com/fabian1heinrich/radar-rebels
+
+components:
+  - name: radar-rebels
+    description: Streamlit app image built from the local Dockerfile, deployed with the local Helm chart.
+    required: true
+    actions:
+      onCreate:
+        before:
+          # ###ZARF_PKG_ARCH### is the package architecture (--architecture, default: this machine's).
+          # The .internal registry host never resolves, so a pull that bypasses Zarf fails instead of
+          # reaching Docker Hub. zarf/values.yaml points the chart at the same name.
+          - description: Build the runtime image for linux/###ZARF_PKG_ARCH###
+            dir: ..
+            cmd: >-
+              docker build --target runtime --platform linux/###ZARF_PKG_ARCH###
+              --tag local.internal/radar-rebels:###ZARF_PKG_TMPL_VERSION### .
+          - description: Save the image for Zarf (Docker 25+ writes an OCI layout archive)
+            cmd: >-
+              mkdir -p build &&
+              docker image save local.internal/radar-rebels:###ZARF_PKG_TMPL_VERSION###
+              --output build/radar-rebels-###ZARF_PKG_ARCH###.tar
+    imageArchives:
+      - path: build/radar-rebels-###ZARF_PKG_ARCH###.tar
+        images:
+          - local.internal/radar-rebels:###ZARF_PKG_TMPL_VERSION###
+    charts:
+      - name: radar-rebels
+        localPath: ../charts/radar-rebels
+        namespace: radar-rebels
+        # Rendered at deploy time: image tag = package version, nodeSelector = package architecture.
+        templatedValuesFiles:
+          - values.yaml

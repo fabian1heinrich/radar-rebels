@@ -17,6 +17,9 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
+e2e = [
+    "playwright==1.65.2",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14"]
@@ -24,3 +27,8 @@ build-backend = "uv_build"
 
 [tool.ruff.lint]
 extend-select = ["I"]
+
+[tool.pytest.ini_options]
+# The browser suite in tests_e2e/ needs Playwright and a running app; it runs in the
+# Dockerfile's e2e target (`pytest tests_e2e`), never in the unit suite.
+testpaths = ["tests"]

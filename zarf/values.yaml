@@ -1,0 +1,12 @@
+# Chart overrides for the Zarf package, rendered as a Go template at deploy time (.Pkg is the package).
+# The Zarf agent rewrites the image to the cluster's Zarf registry; the name matches zarf.yaml.
+image:
+  repository: local.internal/radar-rebels
+  # Quoted so a numeric-looking version (an all-digit short SHA) stays a string.
+  tag: "{{ .Pkg.Metadata.Version }}"
+  pullPolicy: IfNotPresent
+
+# The image is single-architecture: schedule only on nodes that match the package.
+nodeSelector:
+  kubernetes.io/os: linux
+  kubernetes.io/arch: "{{ .Pkg.Metadata.Architecture }}"

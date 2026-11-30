@@ -1,13 +1,15 @@
 """Run preparation jobs with simulated AI review, compare, and export with provenance."""
 
 import gzip
+import math
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 import pandas as pd
 import streamlit as st
 
-from radar_rebels import emitter_db, pipeline, spectrum_chart, state
+from radar_rebels import emitter_db, pipeline, report, spectrum_chart, state
 from radar_rebels.presentation import (
     count_text,
     joined,
@@ -42,24 +44,63 @@ REVIEW_COLUMNS = {
     "expected_effect": st.column_config.TextColumn("Expected effect"),
     "rationale": st.column_config.TextColumn("Rationale"),
 }
+REASON = "Reason"
+OVERRIDE_COLUMNS = {
+    "mode_id": st.column_config.TextColumn("Mode ID", width="small"),
+    "designator": st.column_config.TextColumn("System", width="small"),
+    "mode": st.column_config.TextColumn("Mode"),
+    "rf_min_mhz": st.column_config.NumberColumn("RF min (MHz)", format="%.1f"),
+    "rf_max_mhz": st.column_config.NumberColumn("RF max (MHz)", format="%.1f"),
+    "pw_min_us": st.column_config.NumberColumn("PW min (µs)", format="%.3f"),
+    "pw_max_us": st.column_config.NumberColumn("PW max (µs)", format="%.3f"),
+    "pri_min_us": st.column_config.NumberColumn("PRI min (µs)", format="%.1f"),
+    "pri_max_us": st.column_config.NumberColumn("PRI max (µs)", format="%.1f"),
+    REASON: st.column_config.TextColumn(
+        REASON, help="Required for every changed row; recorded in the manifest."
+    ),
+}
+HEADLESS_HINT = "Rerun headless: `python -m radar_rebels.cli run <file> --out out/`"
+
+
+def param_key(job_key: str, param: str) -> str:
+    return f"param_{job_key}_{param}"
+
+
+def job_params(job: pipeline.Job) -> dict[str, Any]:
+    """The parameter values of a job as its controls hold them (defaults until shown)."""
+    session = st.session_state
+    values = {}
+    for param in job.params:
+        value = session.get(param_key(job.key, param.key), param.default)
+        values[param.key] = tuple(value) if param.kind == "range" else value
+    return values
+
+
+def job_enabled(key: str) -> bool:
+    return st.session_state.get(f"job_{key}", True)
 
 
 def job_steps() -> list[tuple[str, dict]]:
-    """The checked jobs with their parameter controls, in display order."""
-    session = st.session_state
-    lower, upper = session.get("param_percentiles", (5.0, 95.0))
-    threshold = session.get("param_threshold", 0.0)
-    params = {
-        "outliers": {"k": session.get("param_k", 1.5)},
-        "tighten": {"lower": lower, "upper": upper},
-        "ambiguity": {"threshold": threshold},
-        "spectra": {"threshold": threshold},
-    }
+    """The checked jobs with their parameter values, in execution order."""
     return [
-        (key, params.get(key, {}))
-        for key in pipeline.JOBS
-        if session.get(f"job_{key}", True)
+        (key, job_params(job)) for key, job in pipeline.JOBS.items() if job_enabled(key)
     ]
+
+
+def param_errors() -> dict[str, str]:
+    """Validation messages by job key for the checked jobs."""
+    errors = {}
+    for key, params in job_steps():
+        try:
+            pipeline.validate_params(key, params)
+        except ValueError as error:
+            errors[key] = str(error)
+    return errors
+
+
+def run_context() -> dict[str, Any]:
+    """Run-level facts for the jobs: the dataset reference date."""
+    return {"as_of": state.dataset_info().get("as_of")}
 
 
 def request_run() -> None:
@@ -68,55 +109,93 @@ def request_run() -> None:
     session.run_request = job_steps()
 
 
+def _decimals(step: float | None) -> int:
+    if not step or step >= 1:
+        return 1
+    return max(1, -math.floor(math.log10(step)))
+
+
+def param_control(job: pipeline.Job, param: pipeline.Param) -> None:
+    """One control for a job parameter, chosen by its kind."""
+    common = {
+        "key": param_key(job.key, param.key),
+        "help": param.help or None,
+        "on_change": state.clear_preparation,
+        "disabled": not job_enabled(job.key),
+        "persist_state": "session",
+    }
+    if param.kind in ("float", "int"):
+        cast = int if param.kind == "int" else float
+        st.number_input(
+            param.label,
+            min_value=None if param.min is None else cast(param.min),
+            max_value=None if param.max is None else cast(param.max),
+            value=cast(param.default),
+            step=max(1, int(param.step or 1))
+            if param.kind == "int"
+            else (float(param.step) if param.step else None),
+            format="%d" if param.kind == "int" else f"%.{_decimals(param.step)}f",
+            **common,
+        )
+    elif param.kind == "bool":
+        st.toggle(param.label, value=bool(param.default), **common)
+    elif param.kind == "choice":
+        choices = list(param.choices or ())
+        st.selectbox(param.label, choices, index=choices.index(param.default), **common)
+    else:
+        low, high = (float(v) for v in param.default)
+        lo = float(param.min) if param.min is not None else min(0.0, low)
+        hi = float(param.max) if param.max is not None else max(high * 2, high + 1)
+        st.slider(
+            param.label,
+            lo,
+            hi,
+            (low, high),
+            step=float(param.step) if param.step else None,
+            **common,
+        )
+
+
+def job_label(job: pipeline.Job) -> str:
+    origin = "" if job.builtin else " · plugin"
+    return f"**{job.name}** :gray[:small[v{job.version}{origin}]]  \n{job.description}"
+
+
 def jobs_card() -> None:
     with st.container(key="card_jobs"):
-        panel_title("Preparation jobs")
+        panel_title("Preparation jobs", count_text(len(pipeline.JOBS), "job"))
         for key, job in pipeline.JOBS.items():
             st.checkbox(
-                f"**{job.name}**  \n{job.description}",
+                job_label(job),
                 value=True,
                 key=f"job_{key}",
                 on_change=state.clear_preparation,
                 persist_state="session",
             )
-        with st.expander("Job parameters", icon=":material/tune:"):
-            st.number_input(
-                "Outlier fence (IQR k)",
-                min_value=0.0,
-                max_value=10.0,
-                value=1.5,
-                step=0.1,
-                key="param_k",
-                on_change=state.clear_preparation,
-                persist_state="session",
-            )
-            st.slider(
-                "Tighten percentiles",
-                0.0,
-                100.0,
-                (5.0, 95.0),
-                step=1.0,
-                key="param_percentiles",
-                on_change=state.clear_preparation,
-                persist_state="session",
-            )
-            st.slider(
-                "Ambiguity threshold (score)",
-                0.0,
-                1.0,
-                0.0,
-                step=0.05,
-                key="param_threshold",
-                on_change=state.clear_preparation,
-                persist_state="session",
-            )
+        for name, message in pipeline.PLUGIN_ERRORS:
+            st.warning(f"Job plugin {name} was skipped: {message}")
+        errors = param_errors()
+        with st.expander(
+            "Job parameters", icon=":material/tune:", expanded=bool(errors)
+        ):
+            for key, job in pipeline.JOBS.items():
+                if not job.params:
+                    continue
+                st.markdown(f"**{job.name}**")
+                for param in job.params:
+                    param_control(job, param)
+                if key in errors:
+                    st.error(errors[key], icon=":material/error:")
         chosen = job_steps()
+        if errors:
+            st.caption("Fix the job parameters above before running.")
         st.button(
             "Run selected jobs" if chosen else "Use queried records",
             key="run_jobs",
             type="primary",
             icon=":material/play_arrow:",
             on_click=request_run,
+            disabled=bool(errors),
         )
 
 
@@ -129,6 +208,11 @@ def start_run(steps: list[tuple[str, dict]]) -> None:
     session = st.session_state
     rows = session.query_rows
     intercepts = intercepts_for(rows)
+    try:
+        steps = [(key, pipeline.validate_params(key, p)) for key, p in steps]
+    except ValueError as error:
+        st.error(f"The jobs cannot run: {error}")
+        return
     if "spectra" not in {key for key, _ in steps}:
         finish(steps, intercepts, accept=None)
         return
@@ -136,7 +220,9 @@ def start_run(steps: list[tuple[str, dict]]) -> None:
         for message in SPECTRA_STAGES:
             st.write(message)
             time.sleep(SPECTRA_DELAY_S)
-        recs = pipeline.preview_recommendations(rows, intercepts, steps)
+        recs = pipeline.preview_recommendations(
+            rows, intercepts, steps, context=run_context()
+        )
         status.update(
             label=f"SPECTRA proposed {count_text(len(recs), 'change')} for review",
             state="complete",
@@ -145,11 +231,88 @@ def start_run(steps: list[tuple[str, dict]]) -> None:
     session.review = {"steps": steps, "recs": recs}
 
 
-def finish(steps, intercepts, accept) -> None:
+def finish(steps, intercepts, accept, overrides=()) -> None:
+    """Run the jobs (and any analyst overrides) and keep everything a rerun needs."""
     session = st.session_state
-    session.result = pipeline.run(session.query_rows, intercepts, steps, accept=accept)
+    session.result = pipeline.run(
+        session.query_rows,
+        intercepts,
+        steps,
+        accept=accept,
+        overrides=overrides,
+        context=run_context(),
+    )
     session.result_time = datetime.now(UTC)
+    session.run_steps = steps
+    # a fresh editor for the new result, so stale edits never carry over
+    session.override_rev = session.get("override_rev", 0) + 1
     session.pop("review", None)
+
+
+def apply_override_request() -> None:
+    """Rerun the last run with the requested overrides (same steps and decisions)."""
+    session = st.session_state
+    request = session.pop("override_request", None)
+    if request is None or "result" not in session or "run_steps" not in session:
+        return
+    steps = session.run_steps
+    ran_spectra = any(key == "spectra" for key, _ in steps)
+    accept = list(session.result.accepted) if ran_spectra else None
+    try:
+        finish(steps, intercepts_for(session.query_rows), accept, overrides=request)
+    except ValueError as error:
+        session.override_error = str(error)
+    else:
+        session.pop("override_error", None)
+
+
+def request_overrides(overrides: list) -> None:
+    """Ask for a rerun of the current result with exactly these overrides."""
+    st.session_state.override_request = list(overrides)
+
+
+def _same(before: Any, after: Any) -> bool:
+    if pd.isna(before) and pd.isna(after):
+        return True
+    if pd.isna(before) or pd.isna(after):
+        return False
+    return float(before) == float(after)
+
+
+def overrides_from_edits(
+    original: pd.DataFrame, edited: pd.DataFrame
+) -> list[pipeline.Override]:
+    """The changed bound cells of the override editor as ``Override`` objects.
+
+    Every changed row needs a reason. Raises ValueError listing every problem.
+    """
+    edited = edited.reindex(original.index)
+    found: list[pipeline.Override] = []
+    problems: list[str] = []
+    for index, before in original.iterrows():
+        after = edited.loc[index]
+        mode_id = str(before["mode_id"])
+        changed = [f for f in pipeline.BOUND_FIELDS if not _same(before[f], after[f])]
+        if not changed:
+            continue
+        reason = after.get(REASON)
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if not reason:
+            problems.append(f"{mode_id}: enter a reason for the change")
+            continue
+        for field in changed:
+            if pd.isna(after[field]):
+                problems.append(f"{mode_id}: {field} needs a number")
+                continue
+            try:
+                found.append(
+                    pipeline.Override(mode_id, field, float(after[field]), reason)
+                )
+            except ValueError as error:
+                problems.append(f"{mode_id}: {error}")
+    if problems:
+        raise ValueError("\n".join(problems))
+    return found
 
 
 def review_card() -> None:
@@ -265,6 +428,7 @@ def result_view(result) -> None:
             pd.DataFrame(
                 {
                     "Step": [s.name for s in result.log],
+                    "Version": [f"v{s.version}" for s in result.log],
                     "Summary": [s.summary for s in result.log],
                     "Pairs": [
                         f"{s.before['ambiguous_pairs']} → {s.after['ambiguous_pairs']}"
@@ -289,7 +453,153 @@ def result_view(result) -> None:
         st.dataframe(
             joined(result.prepared), hide_index=True, width="stretch", height=320
         )
+    overrides_card(result)
     downloads_card(result)
+
+
+def override_details(result) -> pd.DataFrame | None:
+    step = next((s for s in result.log if s.job == "overrides"), None)
+    return None if step is None else step.details
+
+
+def overrides_card(result) -> None:
+    session = st.session_state
+    with st.container(key="card_overrides"):
+        panel_title(
+            "Analyst overrides",
+            count_text(len(result.overrides), "active override"),
+        )
+        st.caption(
+            "Edit a bound of a prepared mode and give a reason. Overrides run as the "
+            "final, recorded step on top of the same jobs and SPECTRA decisions."
+        )
+        table = result.prepared[["mode_id", "designator", "mode"]].copy()
+        for field in pipeline.BOUND_FIELDS:
+            table[field] = result.prepared[field].astype(float)
+        table[REASON] = ""
+        edited = st.data_editor(
+            table,
+            key=f"override_editor_{session.get('override_rev', 0)}",
+            column_config=OVERRIDE_COLUMNS,
+            disabled=["mode_id", "designator", "mode"],
+            hide_index=True,
+            width="stretch",
+            height=280,
+            num_rows="fixed",
+        )
+        if "override_error" in session:
+            st.error(
+                f"The overrides were not applied: {session.override_error}",
+                icon=":material/error:",
+            )
+        if st.button(
+            "Apply overrides", key="apply_overrides", icon=":material/edit_note:"
+        ):
+            try:
+                changes = overrides_from_edits(table, edited)
+            except ValueError as error:
+                st.error(
+                    "Fix the overrides first:\n\n"
+                    + "\n".join(f"- {line}" for line in str(error).splitlines()),
+                    icon=":material/error:",
+                )
+            else:
+                if not changes:
+                    st.info("Change at least one bound before applying.")
+                else:
+                    request_overrides([*result.overrides, *changes])
+                    st.rerun()
+        details = override_details(result)
+        if details is not None and len(details):
+            st.dataframe(
+                details.rename(
+                    columns={
+                        "mode_id": "Mode ID",
+                        "field": "Field",
+                        "before": "Before",
+                        "after": "After",
+                        "reason": "Reason",
+                    }
+                ),
+                hide_index=True,
+                width="stretch",
+                height="content",
+            )
+            st.button(
+                "Clear overrides",
+                key="clear_overrides",
+                icon=":material/undo:",
+                on_click=request_overrides,
+                args=([],),
+            )
+
+
+def run_config(result, operator: str | None) -> pipeline.RunConfig:
+    """The ``RunConfig`` that reproduces this run from the session state."""
+    session = st.session_state
+    steps = session.get("run_steps") or [
+        (s.job, s.params) for s in result.log if s.job != "overrides"
+    ]
+    ran_spectra = any(key == "spectra" for key, _ in steps)
+    sql = session.query_origin == state.SQL_ORIGIN
+    return pipeline.RunConfig(
+        scope=pipeline.Scope(
+            eob_ids=list(session.query_eobs),
+            region_id=state.region_id(),
+            emitter_ids=list(dict.fromkeys(session.query_rows.emitter_id))
+            if sql
+            else None,
+            custom_sql=session.custom_sql,
+            query_origin=session.query_origin,
+        ),
+        steps=steps,
+        spectra_accept=list(result.accepted) if ran_spectra else "none",
+        overrides=list(result.overrides),
+        operator=operator,
+        as_of=result.context.get("as_of") or run_context()["as_of"],
+    )
+
+
+def run_manifest(result, csv: bytes, operator: str | None) -> dict:
+    session = st.session_state
+    config = run_config(result, operator)
+    return pipeline.build_manifest(
+        dataset=state.dataset_info(),
+        scope={
+            "region_id": state.region_id(),
+            "eob_ids": list(session.query_eobs),
+            "query_origin": session.query_origin,
+            "custom_sql": session.custom_sql,
+        },
+        result=result,
+        prepared_csv=csv,
+        operator=operator,
+        app_version=state.app_version(),
+        now=session.result_time,
+        config=config,
+    )
+
+
+def config_toml(manifest: dict) -> str:
+    """The normalised TOML of the run, exactly the manifest's recorded config."""
+    return pipeline.RunConfig.from_dict(manifest["config"]).to_toml()
+
+
+def report_html(result, manifest: dict) -> str:
+    region = region_row()
+    return report.render_report(
+        manifest=manifest,
+        result=result,
+        region_label=str(region.label),
+        sites=emitter_db.sites(region_id=state.region_id()),
+        region_view={
+            "lat": float(region.center_lat),
+            "lon": float(region.center_lon),
+            "zoom": float(region.zoom),
+        },
+        focus_countries=tuple(region.focus_countries),
+        before=st.session_state.query_rows,
+    )
 
 
 def downloads_card(result) -> None:
@@ -304,20 +614,7 @@ def downloads_card(result) -> None:
             "Compress CSV with gzip", key="compress_export", persist_state="session"
         )
         csv = pipeline.csv_bytes(prepared)
-        manifest = pipeline.build_manifest(
-            dataset=state.dataset_info(),
-            scope={
-                "region_id": state.region_id(),
-                "eob_ids": list(session.query_eobs),
-                "query_origin": session.query_origin,
-                "custom_sql": session.custom_sql,
-            },
-            result=result,
-            prepared_csv=csv,
-            operator=operator.strip() or None,
-            app_version=state.app_version(),
-            now=session.result_time,
-        )
+        manifest = run_manifest(result, csv, operator.strip() or None)
         stem = "radar-rebels-" + "-".join(session.query_eobs).lower()
         first, second = st.columns(2, gap="small")
         first.download_button(
@@ -346,6 +643,31 @@ def downloads_card(result) -> None:
             f"Run {manifest['run_id']} · SHA-256 {sha[:12]}… of the uncompressed CSV · "
             "SYNTHETIC / UNCLASSIFIED"
         )
+        third, fourth = st.columns(2, gap="small")
+        with third:
+            st.download_button(
+                "Download run config (TOML)",
+                data=config_toml(manifest).encode("utf-8"),
+                file_name=f"{stem}-config.toml",
+                mime="application/toml",
+                key="download_config",
+                icon=":material/settings:",
+                width="stretch",
+                on_click="ignore",
+            )
+            st.caption(HEADLESS_HINT)
+        with fourth:
+            st.download_button(
+                "Download run report (HTML)",
+                data=report_html(result, manifest).encode("utf-8"),
+                file_name=f"{stem}-report.html",
+                mime="text/html",
+                key="download_report",
+                icon=":material/description:",
+                width="stretch",
+                on_click="ignore",
+            )
+            st.caption("Self-contained and printable; opens offline in any browser.")
         aircraft = st.selectbox(
             "German Air Force aircraft",
             list(AIRCRAFT),
@@ -368,9 +690,12 @@ def downloads_card(result) -> None:
         )
 
 
+def region_row() -> pd.Series:
+    return emitter_db.regions().set_index("region_id").loc[state.region_id()]
+
+
 def region_label() -> str:
-    regions = emitter_db.regions().set_index("region_id").label
-    return regions[state.region_id()]
+    return str(region_row().label)
 
 
 def prepare_view(codes: tuple[str, ...]) -> None:
@@ -383,6 +708,7 @@ def prepare_view(codes: tuple[str, ...]) -> None:
         f"{region_label()} · {' / '.join(codes) or 'No EOB selected'} · {session.query_origin} · "
         f"{count_text(len(session.query_rows), 'mode')}"
     )
+    apply_override_request()
     jobs_card()
     request = session.pop("run_request", None)
     if request is not None:

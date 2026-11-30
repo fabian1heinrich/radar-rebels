@@ -39,16 +39,16 @@ def test_default_scope_shows_map_and_pills():
         "EOB scope",
         "Emitter query",
         "Prepare & export",
+        "Replay & verify",
     ]
     assert page.sidebar.button(key="nav_jobs").disabled
+    assert not page.sidebar.button(key="nav_replay").disabled
     assert len(page.get("deck_gl_json_chart")) == 1
     assert page.button_group(key="scope_eobs_germany").value == DEFAULT
-    assert [m.label for m in page.metric] == [
-        "Sites",
-        "Systems",
-        "Emitters",
-        "Shared sites",
-    ]
+    # the explore screen may add metrics (altitude rings); these four stay
+    assert {"Sites", "Systems", "Emitters", "Shared sites"} <= {
+        m.label for m in page.metric
+    }
     expected = emitter_db.emitters(DEFAULT)
     assert len(page.dataframe[0].value) == len(expected)
     assert not page.button(key="open_query").disabled
@@ -119,6 +119,8 @@ def test_full_workflow_exports_csv_and_matching_manifest(monkeypatch):
     assert labels == [
         "Download prepared CSV",
         "Download manifest (JSON)",
+        "Download run config (TOML)",
+        "Download run report (HTML)",
         "Download mock MDF binary (placeholder)",
     ]
     manifest = pipeline.build_manifest(
@@ -175,7 +177,7 @@ def test_changing_a_job_clears_the_result():
     assert "result" not in page.session_state and not page.get("download_button")
     page.button(key="run_jobs").click().run()
     assert "result" in page.session_state
-    page.slider(key="param_threshold").set_value(0.2).run()
+    page.number_input(key="param_ambiguity_threshold").set_value(0.2).run()
     assert "result" not in page.session_state
 
 
@@ -318,7 +320,7 @@ def test_full_workflow_in_another_region(monkeypatch):
     page.button(key="run_jobs").click().run()
     page.button(key="apply_decisions").click().run()
     assert not page.exception
-    assert len(page.get("download_button")) == 3
+    assert len(page.get("download_button")) == 5
     scope = seen["m"]["scope"]
     assert scope["region_id"] == "kaliningrad"
     assert scope["eob_ids"] == REGION_EOBS["kaliningrad"]

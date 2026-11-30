@@ -11,13 +11,24 @@ NAVIGATION = {
     "scope": ("EOB scope", "map"),
     "query": ("Emitter query", "database"),
     "jobs": ("Prepare & export", "tune"),
+    "replay": ("Replay & verify", "verified"),
 }
+# Views that need no emitter query (the others query the selected EOBs on entry).
+STANDALONE_VIEWS = ("scope", "replay")
 DEFAULT_REGION = "germany"
 DEFAULT_EOBS = ("EOB-N", "EOB-E")
 EOB_ORIGIN = "EOB selection"
 SQL_ORIGIN = "Custom SQL"
 # Keys that describe a preparation run; cleared whenever its inputs change.
-PREPARATION_KEYS = ("run_request", "review", "result", "result_time")
+PREPARATION_KEYS = (
+    "run_request",
+    "review",
+    "result",
+    "result_time",
+    "run_steps",
+    "override_request",
+    "override_error",
+)
 
 
 @cache
@@ -50,8 +61,62 @@ def set_query(rows, origin: str, sql: str | None = None) -> None:
     state.custom_sql = sql if origin == SQL_ORIGIN else None
 
 
+REGION_KEY = "scope_region"
+LAST_REGION_KEY = "last_region"
+
+
 def region_id() -> str:
-    return st.session_state.get("scope_region", DEFAULT_REGION)
+    """The chosen exercise area; the last valid one while the control is empty.
+
+    Clicking the active option of the segmented control deselects it (value
+    None); the app keeps showing the last region instead of failing.
+    """
+    session = st.session_state
+    chosen = session.get(REGION_KEY)
+    if chosen is not None and chosen in set(emitter_db.regions().region_id):
+        session[LAST_REGION_KEY] = chosen
+        return chosen
+    return session.get(LAST_REGION_KEY, DEFAULT_REGION)
+
+
+def restore_region() -> None:
+    """on_change of the "Exercise area" control: re-select the last region when
+    the user deselects the active option."""
+    session = st.session_state
+    if session.get(REGION_KEY) is None:
+        session[REGION_KEY] = session.get(LAST_REGION_KEY, DEFAULT_REGION)
+
+
+# Linked site selection on the scope screen: one list of site ids.
+FOCUS_SITES_KEY = "focus_sites"
+
+
+def focus_sites() -> list[str]:
+    return list(st.session_state.get(FOCUS_SITES_KEY, []))
+
+
+def set_focus_sites(site_ids) -> None:
+    st.session_state[FOCUS_SITES_KEY] = list(dict.fromkeys(str(s) for s in site_ids))
+
+
+# Linked overlap exploration on the query screen: (left_mode_id, right_mode_id).
+FOCUS_PAIR_KEY = "focus_pair"
+FOCUS_MODE_KEY = "focus_mode"
+
+
+def versioned_key(base: str) -> str:
+    """Key of a selectable chart or table; bumping the version (``reset_selection``)
+    remounts it without its now stale selection."""
+    return f"{base}_{st.session_state.get(f'{base}_version', 0)}"
+
+
+def reset_selection(base: str) -> None:
+    """Clear the selection of a versioned widget, only when it has one."""
+    session = st.session_state
+    event = session.get(versioned_key(base))
+    selection = getattr(event, "selection", None) or {}
+    if any(bool(value) for value in dict(selection).values()):
+        session[f"{base}_version"] = session.get(f"{base}_version", 0) + 1
 
 
 def eobs_key(region: str) -> str:

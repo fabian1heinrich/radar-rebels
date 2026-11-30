@@ -75,8 +75,104 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  chart:
+  e2e:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: radar-rebels:${{ github.sha }}
+      E2E_IMAGE: radar-rebels-e2e:${{ github.sha }}
+      APP: radar-rebels-e2e-app
+      OUT: e2e-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the output directory
+        run: mkdir -p "$OUT" && chmod 0777 "$OUT"
+
+      - name: Build the runtime image
+        run: docker build --target runtime -t "$IMAGE" .
+
+      - name: Build the browser test image
+        run: docker build --target e2e -t "$E2E_IMAGE" .
+
+      - name: Start the app with a read-only root filesystem
+        run: |
+          docker run --detach --name "$APP" --read-only --cap-drop ALL --tmpfs /tmp \
+            --publish 127.0.0.1:8501:8501 "$IMAGE"
+          for attempt in {1..30}; do
+            state=$(docker inspect --format '{{.State.Health.Status}}' "$APP")
+            case "$state" in
+              healthy) exit 0 ;;
+              unhealthy) echo "::error::The app container became unhealthy"; docker logs "$APP"; exit 1 ;;
+            esac
+            echo "Startup probe $attempt of 30: $state"
+            sleep 2
+          done
+          echo "::error::The app container did not become healthy within 60 s"
+          docker logs "$APP"
+          exit 1
+
+      - name: Drive every screen and region in Chromium, blocking foreign hosts
+        run: |
+          docker run --rm --network host --shm-size 1g \
+            -e RR_BASE_URL=http://127.0.0.1:8501 -e RR_SCREENSHOT_DIR=/out \
+            --volume "$PWD/$OUT:/out" "$E2E_IMAGE" \
+            python -m pytest -p no:cacheprovider -v -rA tests_e2e --junitxml=/out/junit.xml
+
+      - name: Summarise requests per region
+        if: always()
+        run: |
+          python3 - "$OUT" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, pathlib, sys
+          reports = sorted(pathlib.Path(sys.argv[1]).glob("report-*.json"))
+          data = [json.loads(p.read_text()) for p in reports]
+          foreign = sum(len(r["foreign_requests"]) for r in data)
+          print("### Browser test (offline proof)")
+          if not data:
+              print("No region report was written: the browser test did not start. See the job log.")
+              sys.exit(0)
+          print(f"Foreign requests: **{foreign}** across {len(data)} regions\n")
+          print("| Region | Outcome | Last step | Requests | Hosts | Foreign | Page errors | Console errors |")
+          print("|---|---|---|---|---|---|---|---|")
+          for r in data:
+              print(f"| {r['region']} | {r['outcome']} | {r['last_step']} | {r['request_count']} | "
+                    f"{', '.join(r['hosts_contacted'])} | {len(r['foreign_requests'])} | "
+                    f"{len(r['page_errors'])} | {len(r['console_errors'])} |")
+          for r in data:
+              for title, key in (("Foreign requests", "foreign_requests"),
+                                 ("Page errors", "page_errors"),
+                                 ("Console errors", "console_errors")):
+                  if r[key]:
+                      print(f"\n**{r['region']}: {title}**\n\n```")
+                      print("\n".join(r[key]))
+                      print("```")
+                      for item in r[key]:
+                          print(f"::error title={title} ({r['region']})::{item}", file=sys.stderr)
+          PY
+
+      - name: Collect the app container logs
+        if: always()
+        run: |
+          docker logs "$APP" > "$OUT/app-container.log" 2>&1 || true
+          docker rm --force "$APP" || true
+
+      - name: Upload screenshots, reports and app logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: radar-rebels-e2e-${{ github.sha }}
+          path: ${{ env.OUT }}/
+          if-no-files-found: warn
+
+  chart:
+    # Publish the chart only after the browser test proved the image stays offline.
+    needs: [build, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

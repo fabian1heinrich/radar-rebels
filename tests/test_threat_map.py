@@ -278,3 +278,173 @@ def test_geo_dir_guard():
         if path.suffix == ".geojson":
             json.loads(text)
             assert "http" not in text
+
+
+# ---------------------------------------------------------------- altitude rings
+
+
+@pytest.fixture
+def alt_sites(sites):
+    """The sites fixture plus antenna heights and engagement ceilings."""
+    frame = sites.copy()
+    frame["antenna_height_m"] = [10.0, 20.0, 30.0, 25.0, 6.0, 8.0]
+    frame["max_altitude_m"] = [12000.0, 22000.0, 30000.0, 27000.0, 6000.0, 5000.0]
+    return frame
+
+
+def test_radar_horizon_numbers():
+    from radar_rebels.threat_map import radar_horizon_km
+
+    assert radar_horizon_km(10, 100) == pytest.approx(54.23, abs=0.05)
+    assert radar_horizon_km(10, 0) == pytest.approx(4.12 * 10**0.5)
+    assert radar_horizon_km(0, 10000) == pytest.approx(412.0)
+    assert radar_horizon_km(-5, -5) == 0.0
+
+
+def test_effective_ranges(alt_sites):
+    from radar_rebels.threat_map import effective_ranges, radar_horizon_km
+
+    nominal = effective_ranges(alt_sites, None)
+    assert list(nominal) == list(alt_sites["threat_range_km"])
+    low = effective_ranges(alt_sites, 50.0).tolist()
+    # s1: 24 km nominal, horizon(10 m, 50 m) = 42.1 km -> 24 nominal holds
+    assert low[0] == 24.0
+    # s2: 35 km nominal vs horizon(20 m, 50 m) = 47.6 -> 35
+    assert low[1] == 35.0
+    assert low[2] == 0.0  # early warning: no ring at any altitude
+    # s4: 150 km long range, horizon(25 m, 50 m) = 49.7 km caps it
+    assert low[3] == pytest.approx(radar_horizon_km(25, 50))
+    # above the ceiling the ring vanishes (s5 6,000 m, s6 5,000 m)
+    high = effective_ranges(alt_sites, 7000.0)
+    assert high.iloc[4] == 0.0 and high.iloc[5] == 0.0
+    assert high.iloc[3] == 150.0  # horizon at 7 km altitude no longer limits
+    assert effective_ranges(alt_sites, 7000.0).index.equals(alt_sites.index)
+
+
+def test_effective_ranges_fall_back_without_columns(sites):
+    from radar_rebels.threat_map import effective_ranges
+
+    assert list(effective_ranges(sites, 5000.0)) == list(sites["threat_range_km"])
+    by_id = layers(threat_map(sites, ["EOB-N", "EOB-E"], target_altitude_m=50000))
+    assert {r["site_id"]: r["radius_m"] for r in by_id["threat-rings"]["data"]} == {
+        "s1": 24000.0,
+        "s2": 35000.0,
+        "s6": 15000.0,
+    }
+
+
+def test_rings_altitude_aware(alt_sites):
+    eobs = ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"]
+    nominal = layers(threat_map(alt_sites, eobs))["threat-rings"]["data"]
+    assert {r["site_id"]: r["radius_m"] for r in nominal} == {
+        "s1": 24000.0,
+        "s2": 35000.0,
+        "s4": 150000.0,
+        "s5": 12000.0,
+        "s6": 15000.0,
+    }
+    by_id = layers(threat_map(alt_sites, eobs, target_altitude_m=5500))
+    ring = {r["site_id"]: r["radius_m"] for r in by_id["threat-rings"]["data"]}
+    assert set(ring) == {"s1", "s2", "s4", "s5"}  # s6 ceiling 5,000 m
+    assert ring["s4"] == 150000.0
+    above = layers(threat_map(alt_sites, eobs, target_altitude_m=31000))
+    assert above["threat-rings"]["data"] == []
+    tips = {r["site_id"]: r["tip_range"] for r in by_id["selected-sites"]["data"]}
+    assert "nominal" in tips["s1"] and "5,500 m" in tips["s1"]
+    assert "above ceiling" in tips["s6"]
+    assert tips["s3"] == "none (early warning)"
+    rows = {r["site_id"]: r for r in by_id["selected-sites"]["data"]}
+    assert rows["s6"]["threat_range_km"] == 15.0 and rows["s6"]["effective_km"] == 0.0
+
+
+# ---------------------------------------------------------------- picking
+
+
+def test_pickable_site_layers(sites):
+    from radar_rebels.threat_map import SITE_LAYER_IDS
+
+    by_id = layers(threat_map(sites, ["EOB-N"]))
+    assert set(SITE_LAYER_IDS) == {"selected-sites", "unselected-sites"}
+    for layer_id in SITE_LAYER_IDS:
+        assert by_id[layer_id]["pickable"] is True
+        assert all("site_id" in row for row in by_id[layer_id]["data"])
+    picked = [lid for lid, layer in by_id.items() if layer.get("pickable")]
+    assert sorted(picked) == sorted(SITE_LAYER_IDS)
+
+
+def test_streamlit_pydeck_selection(sites):
+    from streamlit.testing.v1 import AppTest
+
+    def script(frame):
+        import streamlit as st
+
+        from radar_rebels.threat_map import threat_map
+
+        event = st.pydeck_chart(
+            threat_map(frame, ["EOB-N"]),
+            on_select="rerun",
+            selection_mode="multi-object",
+            key="map",
+        )
+        st.text(str(dict(event.selection)))
+
+    app = AppTest.from_function(script, args=(sites,)).run()
+    assert not app.exception
+    assert app.text[0].value == "{'indices': {}, 'objects': {}}"
+
+
+# ---------------------------------------------------------------- mini map
+
+
+def test_mini_map_fits_highlight(alt_sites):
+    from radar_rebels.threat_map import mini_map
+
+    deck = mini_map(alt_sites, ["s1", "s6"], target_altitude_m=None)
+    spec = json.loads(deck.to_json())
+    view = spec["initialViewState"]
+    lats, lons = (53.0, 51.3), (9.0, 9.5)
+    assert min(lats) < view["latitude"] < max(lats)
+    assert min(lons) < view["longitude"] < max(lons)
+    # tight pair -> zoomed in further than the whole-country map; the 1.7 deg
+    # lat extent plus the rings must still fit 260 px
+    assert 6.0 < view["zoom"] < 8.5
+    span_deg = 360 * 260 / (256 * 2 ** view["zoom"])
+    assert span_deg > (53.0 + 24 / 110.6) - (51.3 - 15 / 110.6)
+    by_id = layers(deck)
+    assert ids(by_id["mini-highlight"]) == {"s1", "s6"}
+    assert ids(by_id["mini-rings"]) == {"s1", "s6"}
+    assert {r["designator"] for r in by_id["mini-designators"]["data"]} == {
+        "SA-6",
+        "SA-8",
+    }
+    assert ids(by_id["mini-sites"]) == {"s2", "s3", "s4", "s5"}
+    assert "designators" not in by_id and "threat-rings" not in by_id
+    # all sites when nothing is highlighted: wider view, no rings, no labels
+    wide = json.loads(mini_map(alt_sites, []).to_json())
+    assert wide["initialViewState"]["zoom"] < view["zoom"]
+    wide_layers = {layer["id"]: layer for layer in wide["layers"]}
+    assert wide_layers["mini-rings"]["data"] == []
+    assert wide_layers["mini-designators"]["data"] == []
+    # altitude above the s6 ceiling drops its ring
+    high = layers(mini_map(alt_sites, ["s1", "s6"], target_altitude_m=5500))
+    assert ids(high["mini-rings"]) == {"s1"}
+
+
+def test_mini_map_offline_and_compact(alt_sites):
+    from radar_rebels.threat_map import mini_map
+
+    deck = mini_map(alt_sites, ["s1"], height=240)
+    text = deck.to_json()
+    spec = json.loads(text)
+    assert spec["mapStyle"] == "__MAP_STYLE__"
+    assert "http" not in text
+    # geography is cropped to the view: far-away countries are dropped
+    countries = {
+        f["properties"]["ADM0_A3"]
+        for f in {layer["id"]: layer for layer in spec["layers"]}["mini-neighbours"][
+            "data"
+        ]["features"]
+    }
+    assert "DEU" in countries and "ROU" not in countries
+    full = threat_map(alt_sites, ["EOB-N"]).to_json()
+    assert len(text) < len(full) / 2

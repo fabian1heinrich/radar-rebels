@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import sqlite3
@@ -22,6 +23,7 @@ ALL_EOBS = ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"]
 SITE_COLUMNS = [
     "site_id", "label", "system_id", "designator", "system_name", "category",
     "lat", "lon", "threat_range_km", "eob_ids", "region_id",
+    "antenna_height_m", "max_altitude_m",
 ]  # fmt: skip
 EMITTER_COLUMNS = [
     "emitter_id", "system_id", "designator", "function", "label", "site_count", "eob_ids",
@@ -94,6 +96,7 @@ def test_integrity_and_meta():
     assert info["classification"] == "SYNTHETIC / UNCLASSIFIED"
     assert len(info["sha256"]) == 64
     assert {"dataset_version", "seed", "generator", "generated_on"} <= set(info)
+    assert info["as_of"] == "2026-06-11"
 
 
 def test_database_is_read_only():
@@ -262,10 +265,12 @@ def test_eob_system_sets_differ():
     }
 
 
-def _recommendation_actions(eob_ids):
+def _recommendation_actions(eob_ids, *, stale_first=False):
     modes = emitter_db.query_modes(eob_ids)
     points = emitter_db.intercepts(modes["mode_id"])
     steps = [("dedupe", {}), ("outliers", {}), ("tighten", {}), ("ambiguity", {})]
+    if stale_first:
+        steps.insert(0, ("stale", {}))
     result = pipeline.run(modes, points, steps)
     recs = pipeline.spectra_recommendations(result.prepared, result.intercepts)
     return recs["action"].value_counts().to_dict()
@@ -421,3 +426,182 @@ def test_all_sites_on_land():
         assert any(_in_polygon(poly, row.lon, row.lat) for poly in polygons), (
             f"{row.site_id} ({row.lat}, {row.lon}) is not on land"
         )
+
+
+# --- Data age, source reliability and system profiles (round 3) ---------------
+
+AS_OF = pd.Timestamp("2026-06-11")
+ALL_REGION_EOBS = ALL_EOBS + NEW_EOBS
+# Round 3 intentionally moved the RF centre of two modes (see MODES in the builder);
+# their RF values scale with the centre and nothing else changed. MOVED maps each to
+# (old centre, new centre, old raw rf_min_mhz, old raw rf_max_mhz).
+MOVED = {
+    "SA17-MG-GDN": (12600, 13220, 9277.437, 15112.475),
+    "SA22-TA-ACQ": (4650, 6020, 3499.934, 4818.163),
+}
+_NOT_MOVED = "mode_id NOT IN ('SA17-MG-GDN', 'SA22-TA-ACQ')"
+_ONLY_MOVED = "mode_id IN ('SA17-MG-GDN', 'SA22-TA-ACQ')"
+# SHA-256 over every value that existed before round 3 (systems, mode bounds,
+# intercepts, sites, EOB memberships), apart from the moved modes; and over the
+# non-RF values of the moved modes and their intercepts. Both were computed on the
+# dataset before round 3 and match it exactly.
+LEGACY_FINGERPRINT = "8b507ae631560ecae78df3016dd9608f0d8621711d8a266aa8db50635581ad2c"
+MOVED_FINGERPRINT = "5181b57a6bfcefdca34984567c2a67c581468ec986fc7e9444f6699238c72d38"
+LEGACY_QUERIES = [
+    (
+        "SELECT system_id, designator, name, category, threat_range_km FROM systems "
+        "ORDER BY system_id"
+    ),
+    (
+        "SELECT mode_id, emitter_id, mode, source, revision, rf_min_mhz, rf_max_mhz, "
+        "pw_min_us, pw_max_us, pri_min_us, pri_max_us, erp_dbw, scan FROM modes "
+        f"WHERE {_NOT_MOVED} ORDER BY mode_id"
+    ),
+    f"SELECT * FROM intercepts WHERE {_NOT_MOVED} ORDER BY intercept_id",
+    "SELECT * FROM sites ORDER BY site_id",
+    "SELECT * FROM eob_sites ORDER BY eob_id, site_id",
+]
+MOVED_QUERIES = [
+    (
+        "SELECT mode_id, pw_min_us, pw_max_us, pri_min_us, pri_max_us, erp_dbw "
+        f"FROM modes WHERE {_ONLY_MOVED} ORDER BY mode_id"
+    ),
+    (
+        "SELECT intercept_id, mode_id, pw_us, pri_us, amplitude_dbm FROM intercepts "
+        f"WHERE {_ONLY_MOVED} ORDER BY intercept_id"
+    ),
+]
+
+
+def _stale(modes: pd.DataFrame) -> pd.Series:
+    age = AS_OF - pd.to_datetime(modes["last_observed"])
+    return age.dt.days > builder.STALE_AFTER_DAYS
+
+
+def _low_reliability(modes: pd.DataFrame) -> pd.Series:
+    code = modes["source_reliability"]
+    return code.str[0].isin(list("DEF")) | code.str[1].isin(list("456"))
+
+
+def _fingerprint(db: sqlite3.Connection, queries: list[str]) -> str:
+    digest = hashlib.sha256()
+    for query in queries:
+        for row in db.execute(query):
+            digest.update(repr(row).encode())
+    return digest.hexdigest()
+
+
+def test_legacy_values_unchanged():
+    with emitter_db.open_db() as db:
+        assert _fingerprint(db, LEGACY_QUERIES) == LEGACY_FINGERPRINT
+        assert _fingerprint(db, MOVED_QUERIES) == MOVED_FINGERPRINT
+        rf = {m: (lo, hi) for m, lo, hi in db.execute(
+            f"SELECT mode_id, rf_min_mhz, rf_max_mhz FROM modes WHERE {_ONLY_MOVED}"
+        )}  # fmt: skip
+    for mode_id, (old, new, old_lo, old_hi) in MOVED.items():
+        assert rf[mode_id] == pytest.approx(
+            (old_lo * new / old, old_hi * new / old), rel=1e-4
+        )
+    centres = {f"{m[0]}-{m[1]}": m[3] for m in builder.MODES}
+    assert {m: centres[m] for m in MOVED} == {m: v[1] for m, v in MOVED.items()}
+
+
+def test_system_profiles():
+    frame = emitter_db.sites()
+    systems = frame.drop_duplicates("system_id").set_index("system_id")
+    assert len(systems) == 11
+    assert systems["antenna_height_m"].between(4, 35).all()
+    ceilings = {
+        "SHORAD": (3000, 6000),
+        "Medium-range SAM": (12000, 22000),
+        "Long-range SAM": (25000, 30000),
+        "Early warning": (30000, 30000),
+    }
+    for row in systems.itertuples():
+        lo, hi = ceilings[row.category]
+        assert lo <= row.max_altitude_m <= hi, row.Index
+    early = systems[systems["category"] == "Early warning"]
+    assert (early["threat_range_km"] == 0).all()
+    # Profiles are per system: every site of a system carries the same values.
+    assert frame.groupby("system_id")["max_altitude_m"].nunique().eq(1).all()
+
+
+def test_mode_provenance_mix():
+    modes = emitter_db.query_modes(ALL_REGION_EOBS)
+    assert len(modes) == 56
+    dates = pd.to_datetime(modes["last_observed"], format="%Y-%m-%d")
+    assert (dates <= AS_OF).all()
+    assert modes["source_reliability"].str.fullmatch(r"[A-F][1-6]").all()
+    assert 0.05 <= _stale(modes).mean() <= 0.15
+    assert 0.05 <= _low_reliability(modes).mean() <= 0.12
+    assert modes["source_reliability"].isin(["B2", "C2", "C3"]).mean() >= 0.6
+
+
+@pytest.mark.parametrize("eob", ALL_REGION_EOBS)
+def test_every_eob_has_a_stale_and_a_low_reliability_record(eob):
+    modes = emitter_db.query_modes([eob])
+    assert _stale(modes).any()
+    assert _low_reliability(modes).any()
+
+
+def test_duplicate_pairs_differ_in_reliability_or_recency():
+    modes = emitter_db.query_modes(ALL_REGION_EOBS).set_index("mode_id")
+    b_ids = [m for m in modes.index if modes.at[m, "source"] == "Register B"]
+    assert len(b_ids) == 6
+    outcomes = set()
+    for b_id in b_ids:
+        a, b = modes.loc[b_id.removesuffix("-B")], modes.loc[b_id]
+        assert (a["emitter_id"], a["mode"]) == (b["emitter_id"], b["mode"])
+        assert a["source"] == "Register A"
+        better = b["source_reliability"] < a["source_reliability"]
+        newer = b["last_observed"] > a["last_observed"]
+        assert b["source_reliability"] != a["source_reliability"]
+        assert b["last_observed"] != a["last_observed"]
+        outcomes.add((better, newer))
+    # Some B records win on both counts, some lose on both, some trade one for the other.
+    assert outcomes == {(True, True), (False, False), (True, False), (False, True)}
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("source_reliability", "G2"),
+        ("source_reliability", "B7"),
+        ("source_reliability", "b2"),
+        ("source_reliability", "B22"),
+        ("last_observed", "2026-02-30"),
+        ("last_observed", "11.06.2026"),
+        ("last_observed", "2026-6-1"),
+    ],
+)
+def test_check_constraints_reject_bad_provenance(column, value):
+    memory = sqlite3.connect(":memory:")
+    builder.build(memory)
+    with pytest.raises(sqlite3.IntegrityError):
+        memory.execute(
+            f"UPDATE modes SET {column} = ? WHERE mode_id = 'SA6-FC-TRK'", (value,)
+        )
+
+
+@pytest.mark.parametrize("eob", ALL_REGION_EOBS)
+def test_stale_step_first_keeps_a_narrowable_overlap(eob):
+    assert _recommendation_actions([eob], stale_first=True).get("narrow", 0) >= 1
+
+
+def test_stale_step_first_all_eobs():
+    actions = _recommendation_actions(ALL_REGION_EOBS, stale_first=True)
+    assert actions.get("narrow", 0) >= 3
+    assert actions.get("flag", 0) >= 1
+
+
+def test_dedupe_prefers_clear_winners_and_unions_the_rest():
+    modes = emitter_db.query_modes(ALL_REGION_EOBS)
+    out = pipeline.dedupe(modes, emitter_db.intercepts(modes["mode_id"]))
+    basis = out.modes.set_index("mode_id")["merge_basis"]
+    basis = basis[basis != ""]
+    assert len(basis) == 6
+    assert (basis == "union").sum() == 2
+    assert basis.str.startswith("preferred").sum() == 4
+    # Register B wins twice and loses twice among the clear choices.
+    preferred = basis[basis.str.startswith("preferred")].index
+    assert sum(m.endswith("-B") for m in preferred) == 2

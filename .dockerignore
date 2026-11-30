@@ -6,6 +6,8 @@
 !src/**
 !tests/
 !tests/**
+!tests_e2e/
+!tests_e2e/**
 !pipelines/
 !pipelines/**
 !tools/

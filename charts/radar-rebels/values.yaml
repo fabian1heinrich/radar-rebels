@@ -1,3 +1,6 @@
+# yaml-language-server: $schema=values.schema.json
+# Helm validates values against values.schema.json on lint, template, install and upgrade.
+
 # Image loaded from the offline bundle (docker load gives radar-rebels:<full-git-sha>).
 # Prefix the repository with your internal registry after pushing the image there.
 image:

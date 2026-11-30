@@ -1,8 +1,24 @@
 # Example headless pipeline: python -m radar_rebels.cli run pipelines/example.toml --out out/example
+# Replay a run:              python -m radar_rebels.cli replay out/example/manifest.json
+# List jobs and parameters:  python -m radar_rebels.cli jobs
 # All data is SYNTHETIC / UNCLASSIFIED.
+
+# operator = "Analyst"        # optional; --operator overrides it
+# as_of = "2026-06-11"        # optional reference date for data age (default: the dataset's as_of)
 
 [scope]
 eobs = ["EOB-N", "EOB-E"]
+# region = "germany"          # optional; derived from the EOBs when omitted
+# emitter_ids = ["..."]       # optional: restrict the query to these emitters
+# custom_sql = "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000"
+#                             # optional: roster SQL over the EOB's emitters/modes tables;
+#                             # the CLI runs it when emitter_ids is not given
+# query_origin = "EOB selection"
+
+# [[steps]]                   # flags stale / low-reliability records; runs first
+# job = "stale"
+# max_age_days = 730
+# min_reliability = "C3"
 
 [[steps]]
 job = "dedupe"
@@ -13,7 +29,7 @@ k = 1.5
 
 [[steps]]
 job = "tighten"
-lower = 5
+lower = 5                     # same as: percentiles = [5, 95]
 upper = 95
 
 [[steps]]
@@ -21,5 +37,13 @@ job = "ambiguity"
 
 [spectra]
 enabled = true
-accept = "min_confidence"   # "all" | "none" | "min_confidence"
+accept = "min_confidence"     # "all" | "none" | "min_confidence" | ["R01", "R03"]
 min_confidence = 0.75
+# threshold = 0.0             # optional SPECTRA parameter
+
+# Analyst overrides run last and are recorded in the manifest.
+# [[overrides]]
+# mode_id = "M-0001"
+# field = "rf_max_mhz"        # rf_min_mhz | rf_max_mhz | pw_min_us | pw_max_us | pri_min_us | pri_max_us
+# value = 9050.0
+# reason = "Narrowed after analyst review of the intercepts"

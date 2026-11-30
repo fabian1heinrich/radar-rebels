@@ -279,7 +279,7 @@ def test_run_orders_steps_and_validates(fixture):
     ]
     res = pl.run(modes, inter, steps, accept="all", clock=lambda: 1.0)
     assert [s.job for s in res.log] == ["dedupe", "tighten", "ambiguity", "spectra"]
-    assert res.log[1].params == {"lower": 10, "upper": 95.0}
+    assert res.log[1].params == {"percentiles": (10.0, 95.0)}  # legacy lower alias
     assert res.log[0].before["modes"] == 7 and res.log[0].after["modes"] == 6
     assert res.metrics_before["modes"] == 7 and res.metrics_after["modes"] == 6
     assert res.log[0].duration_ms == 0.0
@@ -328,7 +328,7 @@ def test_manifest_hash_and_determinism(fixture):
         now=now,
     )
     m = pl.build_manifest(run_id="RUN1", **kw)
-    assert m["schema"] == "radar-rebels/manifest/v1"
+    assert m["schema"] == "radar-rebels/manifest/v2"
     assert m["classification"] == "SYNTHETIC / UNCLASSIFIED"
     assert m["created_utc"] == "2026-01-02T03:04:05Z"
     assert m["outputs"]["prepared_csv"]["sha256"] == hashlib.sha256(csv).hexdigest()
@@ -341,8 +341,15 @@ def test_manifest_hash_and_determinism(fixture):
         "custom_sql": None,
     }
     assert [s["job"] for s in m["steps"]] == ["dedupe", "ambiguity", "spectra"]
+    assert [s["version"] for s in m["steps"]] == ["2", "1", "1"]
     assert m["ai"]["engine"] == "SPECTRA (simulated)"
     assert m["ai"]["accepted"] == list(res.accepted) and m["ai"]["rejected"] == []
+    assert m["source"] == {"dataset_version": "t1", "sha256": "abc"}
+    assert m["overrides"] == []
+    cfg = m["config"]
+    assert [s["job"] for s in cfg["steps"]] == ["dedupe", "ambiguity", "spectra"]
+    assert cfg["spectra_accept"] == list(res.accepted)
+    assert cfg["operator"] == "op" and cfg["scope"]["eob_ids"] == ["EOB-N"]
     b1 = pl.manifest_bytes(m)
     assert b1 == pl.manifest_bytes(pl.build_manifest(run_id="RUN1", **kw))
     assert b1.endswith(b"\n") and json.loads(b1)["run_id"] == "RUN1"
@@ -378,3 +385,220 @@ def test_preview_then_run_accept_subset_same_ids(fixture):
     res = pl.run(modes, inter, list(reversed(steps)), accept=pick)
     assert list(res.recommendations["rec_id"]) == list(prev["rec_id"])
     assert res.accepted == tuple(pick)
+
+
+# ------------------------------------------------- v2: stale, dedupe, overrides
+
+
+def quality(modes, values):
+    """Add last_observed / source_reliability columns: {mode_id: (date, code)}."""
+    out = modes.copy()
+    out["last_observed"] = out["mode_id"].map(lambda m: values[m][0])
+    out["source_reliability"] = out["mode_id"].map(lambda m: values[m][1])
+    return out
+
+
+QUALITY = {
+    "M01": ("2026-05-01", "B2"),
+    "M02": ("2023-01-10", "D2"),  # stale and low reliability
+    "M03": ("2026-01-01", "C4"),  # digit worse than 3
+    "M04": ("2025-06-11", "A1"),
+    "M05": (None, "C3"),
+    "M06": ("2024-06-12", "c3"),  # 729 days: not stale; lower-case code is fine
+    "M07": ("2026-06-01", "ZZ"),  # invalid code
+}
+
+
+def test_stale_flags_age_and_reliability(fixture):
+    modes, inter = fixture
+    modes = quality(modes, QUALITY)
+    out = pl.stale(modes, inter, context={"as_of": "2026-06-11"})
+    m = out.modes.set_index("mode_id")
+    assert m.loc["M01", "age_days"] == 41 and not m.loc["M01", "stale"]
+    assert m.loc["M02", "stale"] and m.loc["M02", "low_reliability"]
+    assert m.loc["M06", "age_days"] == 729 and not m.loc["M06", "stale"]
+    assert pd.isna(m.loc["M05", "age_days"]) and not m.loc["M05", "stale"]
+    assert m.loc["M03", "low_reliability"] and not m.loc["M04", "low_reliability"]
+    assert not m.loc["M06", "low_reliability"]
+    assert m.loc["M07", "low_reliability"]
+    assert "stale" in m.loc["M02", "quality_flag"]
+    assert "D2 worse than C3" in m.loc["M02", "quality_flag"]
+    assert m.loc["M04", "quality_flag"] == ""
+    assert set(out.details["mode_id"]) == {"M02", "M03", "M07"}
+    assert "2026-06-11" in out.summary
+    strict = pl.stale(modes, inter, max_age_days=30, min_reliability="A1")
+    # as_of defaults to the newest last_observed (2026-06-01)
+    assert strict.modes.set_index("mode_id").loc["M01", "age_days"] == 31
+    assert strict.modes["low_reliability"].sum() == 6
+
+
+def test_stale_without_columns_degrades(fixture):
+    modes, inter = fixture
+    out = pl.stale(modes, inter)
+    assert not out.modes["stale"].any() and not out.modes["low_reliability"].any()
+    assert (out.modes["quality_flag"] == "").all()
+    assert "no last_observed column" in out.summary
+    assert "no source_reliability column" in out.summary
+    assert out.details.empty
+    res = pl.run(modes, inter, [("stale", {}), ("dedupe", {})])
+    assert [s.job for s in res.log] == ["stale", "dedupe"]
+    assert res.context == {"as_of": None}
+
+
+def test_dedupe_prefers_clearly_better_record(fixture):
+    modes, inter = fixture
+    modes = quality(
+        modes, {**QUALITY, "M01": ("2026-01-01", "B2"), "M02": ("2026-02-01", "C2")}
+    )
+    out = pl.dedupe(modes, inter)
+    m = out.modes.set_index("mode_id")
+    assert "M02" not in m.index  # M01 wins on the reliability letter despite revision
+    assert (m.loc["M01", "rf_min_mhz"], m.loc["M01", "rf_max_mhz"]) == (1000, 1100)
+    assert m.loc["M01", "merged_from"] == ("M02",)
+    assert m.loc["M01", "merge_basis"].startswith("preferred M01: better source")
+    assert m.loc["M01", "source"] == "Register A"
+    assert m.loc["M03", "merge_basis"] == ""
+    assert "M02" not in set(out.intercepts["mode_id"])
+    assert (out.intercepts["mode_id"] == "M01").sum() == 60
+    assert len(out.intercepts) == len(inter) - 60
+    assert out.details.loc[0, "intercepts_dropped"] == 60
+    assert "clearly better" in out.summary
+
+
+def test_dedupe_same_letter_prefers_newer_and_unions(fixture):
+    modes, inter = fixture
+    modes = quality(
+        modes, {**QUALITY, "M01": ("2026-03-01", "B3"), "M02": ("2025-01-01", "B2")}
+    )
+    out = pl.dedupe(modes, inter)
+    m = out.modes.set_index("mode_id")
+    assert "M01" not in m.index  # same letter: B2 beats B3 on the digit
+    assert m.loc["M02", "merge_basis"] == "union"
+    assert (m.loc["M02", "rf_min_mhz"], m.loc["M02", "rf_max_mhz"]) == (1000, 1110)
+    assert len(out.intercepts) == len(inter)
+    same = quality(
+        modes, {**QUALITY, "M01": ("2026-03-01", "B2"), "M02": ("2025-01-01", "B2")}
+    )
+    assert "M01" in set(pl.dedupe(same, inter).modes["mode_id"])  # newer wins
+
+
+def test_dedupe_drops_stale_duplicate_after_stale_job(fixture):
+    modes, inter = fixture
+    modes = quality(
+        modes, {**QUALITY, "M01": ("2020-01-01", "B2"), "M02": ("2026-06-01", "B2")}
+    )
+    res = pl.run(modes, inter, [("dedupe", {}), ("stale", {})])
+    kept = res.prepared.set_index("mode_id").loc["M02"]
+    assert kept["merge_basis"] == "preferred M02: M01 is stale"
+    assert (kept["rf_min_mhz"], kept["rf_max_mhz"]) == (1005, 1110)
+    assert res.context["as_of"] == "2026-06-01"
+
+
+def test_overrides_apply_and_recompute_ambiguity(fixture):
+    modes, inter = fixture
+    amb = pl.ambiguity(modes, inter).modes
+    assert amb.set_index("mode_id").loc["M01", "ambiguous"]
+    ovs = [
+        pl.Override("M03", "rf_min_mhz", 1150.0, "Analyst review"),
+        pl.Override("M02", "rf_max_mhz", 1080, "Analyst review"),
+        pl.Override("M01", "rf_max_mhz", 1080, "Re-measured"),
+    ]
+    out = pl.apply_overrides(amb, inter, ovs)
+    m = out.modes.set_index("mode_id")
+    assert m.loc["M03", "rf_min_mhz"] == 1150.0
+    assert not m.loc["M03", "ambiguous"] and m.loc["M03", "ambiguous_with"] == ()
+    assert m.loc["M01", "analyst_override"] == "rf_max_mhz 1100 → 1080 (Re-measured)"
+    assert m.loc["M07", "analyst_override"] == ""
+    assert list(out.details.columns) == [
+        "mode_id",
+        "field",
+        "before",
+        "after",
+        "reason",
+    ]
+    assert len(out.details) == 3 and "3 analyst overrides" in out.summary
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        (("M99", "rf_min_mhz", 1.0, "x"), "unknown mode"),
+        (("M01", "rf_min_mhz", 2000.0, "x"), ">="),
+        (("M01", "rf_min_mhz", 1.0, "  "), "reason"),
+        (("M01", "erp_dbw", 1.0, "x"), "must be one of"),
+        (("M01", "rf_min_mhz", float("nan"), "x"), "finite"),
+    ],
+)
+def test_override_validation(fixture, override, message):
+    modes, inter = fixture
+    with pytest.raises(ValueError, match=message):
+        pl.apply_overrides(modes, inter, [dict(zip(OV_KEYS, override, strict=True))])
+
+
+OV_KEYS = ("mode_id", "field", "value", "reason")
+
+
+def test_run_applies_overrides_last_and_records_them(fixture):
+    modes, inter = fixture
+    ov = pl.Override("M02", "pw_max_us", 1.5, "Analyst review")
+    steps = [("dedupe", {}), ("ambiguity", {})]
+    res = pl.run(modes, inter, steps, overrides=[ov], clock=lambda: 1.0)
+    assert [s.job for s in res.log] == ["dedupe", "ambiguity", "overrides"]
+    last = res.log[-1]
+    assert last.name == "Analyst overrides" and last.version == "1"
+    assert last.before == res.log[-2].after
+    assert res.prepared.set_index("mode_id").loc["M02", "pw_max_us"] == 1.5
+    assert res.overrides == (ov,)
+    with pytest.raises(ValueError, match="unknown mode"):
+        pl.run(
+            modes, inter, steps, overrides=[pl.Override("M01", "pw_max_us", 1.5, "x")]
+        )
+    skipped = pl.run(
+        modes,
+        inter,
+        steps,
+        overrides=[pl.Override("M01", "pw_max_us", 1.5, "x"), ov],
+        missing_overrides="skip",
+    )
+    assert skipped.overrides == (ov,)
+    csv = pl.csv_bytes(res.prepared)
+    m = pl.build_manifest(
+        dataset={"sha256": "abc"},
+        scope={"eob_ids": ["EOB-N"]},
+        result=res,
+        prepared_csv=csv,
+        app_version="t",
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    assert m["overrides"] == [
+        {
+            "mode_id": "M02",
+            "field": "pw_max_us",
+            "value": 1.5,
+            "reason": "Analyst review",
+        }
+    ]
+    assert m["config"]["overrides"] == m["overrides"]
+    assert m["steps"][-1]["job"] == "overrides"
+
+
+def test_manifest_records_emitter_ids_for_custom_sql(fixture):
+    modes, inter = fixture
+    res = pl.run(modes.iloc[::-1], inter, [("ambiguity", {})])
+    kw = dict(  # noqa: C408
+        dataset={"sha256": "abc"},
+        result=res,
+        prepared_csv=pl.csv_bytes(res.prepared),
+        app_version="t",
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    sql = pl.build_manifest(
+        scope={"eob_ids": ["EOB-N"], "query_origin": "Custom SQL", "custom_sql": "S"},
+        **kw,
+    )
+    assert sql["scope"]["emitter_ids"] == ["E4", "E5", "E3", "E2", "E1"]
+    assert sql["config"]["scope"]["emitter_ids"] == sql["scope"]["emitter_ids"]
+    explicit = pl.build_manifest(scope={"eob_ids": ["N"], "emitter_ids": ["E1"]}, **kw)
+    assert explicit["scope"]["emitter_ids"] == ["E1"]
+    with pytest.raises(TypeError):
+        pl.build_manifest(**kw)

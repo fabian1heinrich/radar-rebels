@@ -28,6 +28,22 @@ COPY pipelines/ pipelines/
 USER 10001:10001
 CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
 
+# Browser end-to-end test: headless Chromium drives a running app container and fails on any
+# request to a host other than the app itself. Built only for CI; never part of the runtime image.
+FROM dependencies AS e2e
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# Exactly the e2e group (Playwright) plus dev (pytest); the app's own dependencies are removed.
+RUN uv sync --locked --no-install-project --no-cache --only-group e2e --only-group dev
+# Chromium and its system libraries need root at build time; files stay world-readable.
+RUN python -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
+COPY tests_e2e/ tests_e2e/
+USER 10001:10001
+ENV RR_BASE_URL=http://127.0.0.1:8501 \
+    RR_SCREENSHOT_DIR=/tmp/shots
+CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-v", "-rA", "tests_e2e"]
+
 FROM base AS runtime
 COPY --from=dependencies /app/.venv /app/.venv
 COPY src/ src/
