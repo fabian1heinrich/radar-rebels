@@ -6,6 +6,8 @@
 !src/**
 !tests/
 !tests/**
+!pipelines/
+!pipelines/**
 !.streamlit/
 !.streamlit/config.toml
 **/__pycache__/

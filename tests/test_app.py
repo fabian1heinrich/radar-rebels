@@ -1,160 +1,324 @@
-import gzip
-import io
+import hashlib
 import json
 
-import pandas as pd
+import pytest
 from streamlit.testing.v1 import AppTest
 
-from radar_rebels import app, workflow
+from radar_rebels import app, emitter_db, pipeline, prepare_view
+
+DEFAULT = ["EOB-N", "EOB-E"]
+
+
+@pytest.fixture(autouse=True)
+def no_spectra_delay(monkeypatch):
+    monkeypatch.setattr(prepare_view, "SPECTRA_DELAY_S", 0)
 
 
 def workspace():
-    page = AppTest.from_file(app.__file__, default_timeout=30).run()
+    page = AppTest.from_file(app.__file__, default_timeout=60).run()
     assert not page.exception
     return page
 
 
-def test_default_workflow_prepares_and_exports_only_the_queried_dataframe(monkeypatch):
+def at_prepare(page=None):
+    page = page or workspace()
+    page.button(key="open_query").click().run()
+    page.button(key="prepare_result").click().run()
+    assert not page.exception
+    return page
+
+
+def metric(page, label):
+    (found,) = [m for m in page.metric if m.label == label]
+    return found
+
+
+def test_default_scope_shows_map_and_pills():
+    page = workspace()
+    assert [b.label for b in page.sidebar.button] == [
+        "EOB scope",
+        "Emitter query",
+        "Prepare & export",
+    ]
+    assert page.sidebar.button(key="nav_jobs").disabled
+    assert len(page.get("deck_gl_json_chart")) == 1
+    assert page.button_group(key="scope_eobs_germany").value == DEFAULT
+    assert [m.label for m in page.metric] == [
+        "Sites",
+        "Systems",
+        "Emitters",
+        "Shared sites",
+    ]
+    expected = emitter_db.emitters(DEFAULT)
+    assert len(page.dataframe[0].value) == len(expected)
+    assert not page.button(key="open_query").disabled
+    assert any("SYNTHETIC / UNCLASSIFIED" in h.proto.body for h in page.get("html"))
+
+
+def test_empty_selection_disables_query():
+    page = workspace()
+    page.button_group(key="scope_eobs_germany").set_value([]).run()
+    assert page.button(key="open_query").disabled
+    assert page.info and not page.exception
+
+
+def test_query_lists_modes_of_the_selected_eobs():
+    page = workspace()
+    page.button(key="open_query").click().run()
+    modes = emitter_db.query_modes(DEFAULT)
+    assert len(page.dataframe[0].value) == len(modes)
+    assert page.get("vega_lite_chart")
+    assert metric(page, "Modes").value == str(len(modes))
+    assert metric(page, "Ambiguous pairs").value == str(
+        pipeline.metrics(modes)["ambiguous_pairs"]
+    )
+    assert not page.sidebar.button(key="nav_jobs").disabled
+    page.segmented_control(key="axes_query").set_value("PRI × PW").run()
+    assert not page.exception
+
+
+def test_scope_change_invalidates_query_and_preparation():
+    page = at_prepare()
+    page.button(key="run_jobs").click().run()
+    assert "result" in page.session_state or "review" in page.session_state
+    page.button(key="nav_scope").click().run()
+    page.button_group(key="scope_eobs_germany").set_value(["EOB-S"]).run()
+    assert "result" not in page.session_state and "review" not in page.session_state
+    assert "query_rows" not in page.session_state
+    page.button(key="nav_query").click().run()
+    modes = emitter_db.query_modes(["EOB-S"])
+    assert len(page.dataframe[0].value) == len(modes)
+
+
+def test_full_workflow_exports_csv_and_matching_manifest(monkeypatch):
     exports = []
-    serialize = workflow.csv_bytes
+    serialize = pipeline.csv_bytes
 
     def capture(frame):
         exports.append(serialize(frame))
         return exports[-1]
 
-    monkeypatch.setattr(workflow, "csv_bytes", capture)
-    page = workspace()
-    assert [button.label for button in page.sidebar.button] == [
-        "EOB scope",
-        "Emitter query",
-        "Prepare & export",
-    ]
-    assert page.selectbox(key="atlas_area").value == "germany"
-    assert not page.text_area and "query_rows" not in page.session_state
-    assert page.sidebar.button(key="nav_jobs").disabled
-    page.button(key="open_query").click().run()
-    records = page.dataframe[0].value.copy()
-    assert (len(records), records.emitter_id.nunique()) == (8, 6)
-    assert set(records.revision) == {1, 2}
-    assert page.text_area(key="sql_germany") and not page.get("download_button")
-    page.button(key="prepare_result").click().run()
-    pd.testing.assert_frame_equal(page.dataframe[0].value, records)
-    example = page.get("vega_lite_chart")[0].proto
-    assert "5 channel rectangles and 3 shared areas" in example.alt
-    assert any("fictional lab generators" in item.value for item in page.caption)
-    page.checkbox(key="job_echo").check().run()
+    monkeypatch.setattr(pipeline, "csv_bytes", capture)
+    page = at_prepare()
+    assert not page.get("download_button")
     page.button(key="run_jobs").click().run()
+    assert page.session_state["review"]["recs"] is not None
+    assert not page.get("download_button")
+    page.button(key="apply_decisions").click().run()
     assert not page.exception
-    prepared = page.dataframe[0].value
-    assert prepared.emitter_id.tolist() == records.emitter_id.drop_duplicates().tolist()
-    shared = prepared[prepared.shared_entry]
-    assert shared.emitter_id.tolist() == ["DE-03", "DE-04"]
-    assert shared.eob.tolist() == ["DE-A / DE-B"] * 2
-    assert shared.membership_count.tolist() == [2, 2]
-    assert shared.simulated_review.tolist() == ["Check shared entry"] * 2
-    assert [b.proto.label for b in page.get("download_button")] == [
-        "Download CSV",
-        "Download mock binary (2 MB)",
+    result = page.session_state["result"]
+    pairs = metric(page, "Ambiguous pairs")
+    assert int(pairs.value) == result.metrics_after["ambiguous_pairs"]
+    assert (
+        result.metrics_after["ambiguous_pairs"]
+        < result.metrics_before["ambiguous_pairs"]
+    )
+    assert pairs.delta.startswith("-")
+    assert len(page.get("vega_lite_chart")) == 2
+    labels = [b.proto.label for b in page.get("download_button")]
+    assert labels == [
+        "Download prepared CSV",
+        "Download manifest (JSON)",
+        "Download mock MDF binary (placeholder)",
     ]
-    source_chart, result_chart = page.get("vega_lite_chart")
-    assert source_chart.proto.data == example.data
-    assert "5 channel rectangles and 2 shared areas" in result_chart.proto.alt
-    captions = [caption.value for caption in page.caption]
-    assert (
-        "3 overlapping pairs · Median RF span 0.32 MHz · Median pulse-width span 110 µs"
-        in captions
+    manifest = pipeline.build_manifest(
+        dataset=emitter_db.dataset_info(),
+        scope={"eob_ids": DEFAULT, "query_origin": "EOB selection"},
+        result=result,
+        prepared_csv=exports[-1],
+        app_version="x",
     )
+    sha = hashlib.sha256(exports[-1]).hexdigest()
+    assert manifest["outputs"]["prepared_csv"]["sha256"] == sha
+    assert any(sha[:12] in c.value for c in page.caption)
+
+
+def test_manifest_download_matches_csv_hash(monkeypatch):
+    seen = {}
+    original = pipeline.manifest_bytes
+
+    def capture(manifest):
+        seen["manifest"] = manifest
+        return original(manifest)
+
+    monkeypatch.setattr(pipeline, "manifest_bytes", capture)
+    page = at_prepare()
+    page.button(key="run_jobs").click().run()
+    page.button(key="apply_decisions").click().run()
+    page.text_input(key="operator").set_value("Capt. Test").run()
+    manifest = json.loads(original(seen["manifest"]))
+    csv = pipeline.csv_bytes(page.session_state["result"].prepared)
     assert (
-        "2 overlapping pairs · Median RF span 0.225 MHz · Median pulse-width span 80 µs"
-        in captions
+        manifest["outputs"]["prepared_csv"]["sha256"] == hashlib.sha256(csv).hexdigest()
     )
-    assert len(workflow.MOCK_BINARY) == 2_000_000 and not any(workflow.MOCK_BINARY)
-    assert set(workflow.BOUNDS).isdisjoint(prepared.columns)
-    result = pd.read_csv(io.BytesIO(exports[-1]))
-    pd.testing.assert_frame_equal(result, prepared)
-    pd.testing.assert_frame_equal(page.session_state["query_rows"], records)
+    assert manifest["operator"] == "Capt. Test"
+    assert manifest["scope"] == {
+        "region_id": "germany",
+        "eob_ids": DEFAULT,
+        "query_origin": "EOB selection",
+        "custom_sql": None,
+    }
+    assert manifest["dataset"] == emitter_db.dataset_info()
     page.checkbox(key="compress_export").check().run()
     assert page.get("download_button")[0].proto.label == "Download compressed CSV"
-    assert gzip.decompress(workflow.download_bytes(prepared)) == exports[-1]
-    for aircraft in app.AIRCRAFT:
+    for aircraft in prepare_view.AIRCRAFT:
         page.selectbox(key="export_aircraft").set_value(aircraft).run()
-        pd.testing.assert_frame_equal(page.session_state["prepared_rows"], prepared)
         assert not page.exception
 
 
-def test_deselected_jobs_pass_through_and_changing_scope_clears_the_download():
-    page = workspace()
-    page.button(key="nav_query").click().run()
-    source = page.dataframe[0].value.copy()
-    page.button(key="nav_jobs").click().run()
-    for job in ("merge", "counts"):
-        page.checkbox(key=f"job_{job}").uncheck().run()
-    assert page.button(key="run_jobs").label == "Use queried rows"
+def test_changing_a_job_clears_the_result():
+    page = at_prepare()
+    page.checkbox(key="job_spectra").uncheck().run()
     page.button(key="run_jobs").click().run()
-    pd.testing.assert_frame_equal(page.dataframe[0].value, source)
-    page.checkbox(key="job_echo").check().run()
-    assert not page.get("download_button")
+    assert "result" in page.session_state and page.get("download_button")
+    page.checkbox(key="job_tighten").uncheck().run()
+    assert "result" not in page.session_state and not page.get("download_button")
     page.button(key="run_jobs").click().run()
-    page.button(key="nav_scope").click().run()
-    page.button_group(key="atlas_lists_germany").set_value(["DE-B"]).run()
-    assert "prepared_rows" not in page.session_state
-    assert page.button(key="nav_jobs").disabled
-    page.button(key="nav_query").click().run()
-    assert page.dataframe[0].value.eob.tolist() == ["DE-B"] * 4
+    assert "result" in page.session_state
+    page.slider(key="param_threshold").set_value(0.2).run()
+    assert "result" not in page.session_state
+
+
+def test_rejecting_every_recommendation_matches_the_run_without_spectra(monkeypatch):
+    monkeypatch.setattr(prepare_view, "ACCEPT_CONFIDENCE", 2.0)
+    page = at_prepare()
+    page.button(key="run_jobs").click().run()
+    page.button(key="apply_decisions").click().run()
+    rejected = page.session_state["result"]
+    assert rejected.accepted == ()
+    page.checkbox(key="job_spectra").uncheck().run()
+    page.button(key="run_jobs").click().run()
+    plain = page.session_state["result"]
+    assert rejected.prepared.drop(columns="analyst_flag", errors="ignore").equals(
+        plain.prepared.drop(columns="analyst_flag", errors="ignore")
+    )
+
+
+def test_spectra_review_lists_recommendations():
+    page = at_prepare()
+    page.button(key="run_jobs").click().run()
+    recs = page.session_state["review"]["recs"]
+    assert len(recs) > 0 and page.get("data_editor") is not None
+
+
+def sql(page, text, mode):
+    page.text_area(key="sql").set_value(text)
+    page.radio(key="sql_mode").set_value(mode)
+    page.button(key="FormSubmitter:sql_form-Run SQL").click().run()
     assert not page.exception
 
 
-def test_bench_jobs_use_selected_generator_rows_and_saved_repeat_run():
+def test_custom_sql_replace_add_restore_and_errors():
     page = workspace()
-    page.selectbox(key="atlas_area").set_value("bench").run()
-    page.button_group(key="atlas_lists_bench").set_value(["LAB-A"]).run()
-    assert not page.get("vega_lite_chart") and not page.text_area
     page.button(key="open_query").click().run()
-    chart = page.get("vega_lite_chart")[0].proto
-    axes = json.loads(chart.spec)["layer"][0]["encoding"]
-    assert (axes["x"]["field"], axes["x2"]["field"]) == ("rf_min_mhz", "rf_max_mhz")
-    assert (axes["y"]["field"], axes["y2"]["field"]) == ("width_min_us", "width_max_us")
-    assert "3 channel rectangles and 2 shared areas" in chart.alt
-    source = page.session_state["query_rows"].copy()
+    full = emitter_db.query_modes(DEFAULT)
+    sql(
+        page,
+        "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000",
+        "Replace list",
+    )
+    first = emitter_db.emitters(DEFAULT)
+    assert page.session_state["query_origin"] == "Custom SQL"
+    replaced = page.dataframe[0].value
+    assert 0 < len(replaced) < len(full)
+    found = set(page.session_state["query_rows"].emitter_id)
+    other = min(set(first.emitter_id) - found)
+    sql(
+        page,
+        f"SELECT emitter_id FROM emitters WHERE emitter_id = '{other}'",
+        "Add to list",
+    )
+    assert other in set(page.session_state["query_rows"].emitter_id)
+    assert found < set(page.session_state["query_rows"].emitter_id)
+    rows = page.session_state["query_rows"].copy()
+    sql(page, "invalid SQL", "Replace list")
+    assert page.error
+    assert page.session_state["query_rows"].equals(rows)
+    sql(page, "SELECT emitter_id FROM systems", "Replace list")
+    assert page.error
+    sql(page, "SELECT emitter_id FROM emitters WHERE 0", "Replace list")
+    assert page.session_state["query_rows"].empty
+    assert page.sidebar.button(key="nav_jobs").disabled
+    page.button(key="restore_query").click().run()
+    assert len(page.dataframe[0].value) == len(full)
+    assert page.session_state["query_origin"] == "EOB selection"
+    assert not page.exception
+
+
+def test_custom_sql_scope_is_recorded_in_the_manifest(monkeypatch):
+    seen = {}
+    original = pipeline.manifest_bytes
+    monkeypatch.setattr(
+        pipeline, "manifest_bytes", lambda m: seen.update(m=m) or original(m)
+    )
+    page = workspace()
+    page.button(key="open_query").click().run()
+    text = "SELECT DISTINCT emitter_id FROM modes WHERE rf_min_mhz > 8000"
+    sql(page, text, "Replace list")
     page.button(key="prepare_result").click().run()
-    assert page.get("vega_lite_chart")[0].proto.data == chart.data
-    page.selectbox(key="range_job_bench").set_value("repeat").run()
-    page.checkbox(key="job_pairs").check().run()
-    assert page.get("vega_lite_chart")[0].proto.alt == chart.alt
     page.button(key="run_jobs").click().run()
-    frame = page.dataframe[0].value
-    assert frame.emitter_id.tolist() == ["A", "B", "C"]
-    assert frame.bench_overlap_with.tolist() == ["B", "A", ""]
-    assert frame.rf_min_mhz.tolist() == [0.3, 0.45, 0.84]
-    assert (
-        "3 channel rectangles and 1 shared area"
-        in page.get("vega_lite_chart")[1].proto.alt
+    page.button(key="apply_decisions").click().run()
+    scope = seen["m"]["scope"]
+    assert scope["query_origin"] == "Custom SQL" and scope["custom_sql"] == text
+
+
+REGION_EOBS = {
+    "germany": ["EOB-N", "EOB-E", "EOB-C", "EOB-W", "EOB-S"],
+    "kaliningrad": ["EOB-KG1", "EOB-KG2"],
+    "romania": ["EOB-RO1", "EOB-RO2"],
+    "baltics": ["EOB-BA1", "EOB-BA2"],
+}
+
+
+def deck_json(page):
+    return json.loads(page.get("deck_gl_json_chart")[0].proto.json)
+
+
+@pytest.mark.parametrize("region", REGION_EOBS)
+def test_every_region_renders_an_offline_map(region):
+    page = workspace()
+    page.segmented_control(key="scope_region").set_value(region).run()
+    assert not page.exception
+    deck = deck_json(page)
+    assert deck["mapStyle"] == "__MAP_STYLE__"
+    assert "http" not in json.dumps(deck)
+    pills = page.button_group(key=f"scope_eobs_{region}")
+    assert pills.options == [
+        f"{code} · {emitter_db.eobs(region_id=region).set_index('eob_id').label[code]}"
+        for code in REGION_EOBS[region]
+    ]
+    expected = DEFAULT if region == "germany" else REGION_EOBS[region]
+    assert pills.value == expected
+    assert len(page.dataframe[0].value) == len(emitter_db.emitters(expected))
+
+
+def test_romania_query_and_region_switch_clears_it():
+    page = workspace()
+    page.segmented_control(key="scope_region").set_value("romania").run()
+    page.button(key="open_query").click().run()
+    modes = emitter_db.query_modes(["EOB-RO1", "EOB-RO2"])
+    assert len(page.dataframe[0].value) == len(modes)
+    page.button(key="nav_scope").click().run()
+    page.segmented_control(key="scope_region").set_value("baltics").run()
+    assert "query_rows" not in page.session_state
+    page.segmented_control(key="scope_region").set_value("romania").run()
+    assert page.button_group(key="scope_eobs_romania").value == REGION_EOBS["romania"]
+
+
+def test_full_workflow_in_another_region(monkeypatch):
+    seen = {}
+    original = pipeline.manifest_bytes
+    monkeypatch.setattr(
+        pipeline, "manifest_bytes", lambda m: seen.update(m=m) or original(m)
     )
-    assert page.get("vega_lite_chart")[0].proto.data == chart.data
-    assert (
-        json.loads(page.get("vega_lite_chart")[1].proto.spec)["layer"][0]["encoding"][
-            "x"
-        ]["scale"]
-        == axes["x"]["scale"]
-    )
-    page.button(key="nav_query").click().run()
-    pd.testing.assert_frame_equal(page.dataframe[0].value, source)
-    assert (
-        "3 channel rectangles and 2 shared areas"
-        in page.get("vega_lite_chart")[0].proto.alt
-    )
-    page.button(key="nav_jobs").click().run()
-    assert len(page.get("download_button")) == 2 and not page.exception
-    page.selectbox(key="range_job_bench").set_value("mean").run()
-    assert page.get("vega_lite_chart")[0].proto.data == chart.data
-    assert len(page.get("vega_lite_chart")) == 1 and not page.get("download_button")
+    page = workspace()
+    page.segmented_control(key="scope_region").set_value("kaliningrad").run()
+    page.button(key="open_query").click().run()
+    page.button(key="prepare_result").click().run()
     page.button(key="run_jobs").click().run()
-    averaged = page.session_state["prepared_rows"]
-    assert averaged.rf_min_mhz.tolist() == [0.25, 0.425, 0.77]
-    assert averaged.bench_overlap_with.tolist() == ["B", "A, C", "B"]
-    assert "2 shared areas" in page.get("vega_lite_chart")[1].proto.alt
-    page.selectbox(key="range_job_bench").set_value("initial").run()
-    page.button(key="run_jobs").click().run()
-    assert (
-        page.get("vega_lite_chart")[1].proto.data == chart.data and not page.exception
-    )
+    page.button(key="apply_decisions").click().run()
+    assert not page.exception
+    assert len(page.get("download_button")) == 3
+    scope = seen["m"]["scope"]
+    assert scope["region_id"] == "kaliningrad"
+    assert scope["eob_ids"] == REGION_EOBS["kaliningrad"]

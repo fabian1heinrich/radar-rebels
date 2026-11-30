@@ -1,11 +1,14 @@
 [project]
 name = "radar-rebels"
 version = "0.1.0"
-description = "An offline electronic warfare exercise with EOB selection, dataframe queries and preparation."
+description = "An offline proof of concept that automates aircraft mission data preparation from synthetic EOB, emitter and intercept data."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "altair>=6.3.0",
+    "numpy>=2.5.5",
     "pandas>=3.1.1",
+    "pydeck>=0.9.3",
     "streamlit>=1.67.0",
 ]
 

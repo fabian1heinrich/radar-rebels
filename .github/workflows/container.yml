@@ -46,6 +46,18 @@ jobs:
           done
           exit 1
 
+      - name: Run the headless pipeline offline with a read-only root filesystem
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --tmpfs /tmp --tmpfs /tmp/out:uid=10001,gid=10001 \
+            --entrypoint sh "$IMAGE" -c '
+              set -e
+              python -m radar_rebels.cli run pipelines/example.toml --out /tmp/out
+              test -s /tmp/out/manifest.json
+              test -s /tmp/out/prepared.csv
+              python -c "import json; m = json.load(open(\"/tmp/out/manifest.json\")); print(m[\"outputs\"][\"prepared_csv\"][\"sha256\"])"
+            '
+
       - name: Export Linux amd64 image and checksum
         if: github.event_name == 'workflow_dispatch'
         run: |

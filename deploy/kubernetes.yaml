@@ -1,0 +1,97 @@
+# radar-rebels: Deployment and Service (namespace-agnostic; apply with `kubectl -n <ns> apply -f`).
+#
+# Airgap import: build or download the image on a connected host (see docs/container.md),
+# carry radar-rebels-linux-amd64.tar.gz and SHA256SUMS across, verify with `sha256sum --check`,
+# then either push it to the internal registry:
+#   docker load --input radar-rebels-linux-amd64.tar.gz
+#   docker tag radar-rebels:<full-git-sha> <internal-registry>/radar-rebels:<full-git-sha>
+#   docker push <internal-registry>/radar-rebels:<full-git-sha>
+# or preload it into each eligible node's container runtime (then use imagePullPolicy: Never).
+# Replace REPLACE_WITH_COMMIT_SHA below with the exact tag (and add the registry prefix if used).
+# The image is linux/amd64: schedule it on amd64 nodes. All data is SYNTHETIC / UNCLASSIFIED.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: radar-rebels
+  labels:
+    app.kubernetes.io/name: radar-rebels
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: radar-rebels
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: radar-rebels
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: radar-rebels
+          image: radar-rebels:REPLACE_WITH_COMMIT_SHA
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8501
+          env:
+            - name: STREAMLIT_BROWSER_SERVER_ADDRESS
+              value: radar-rebels.example.internal # REPLACE with the hostname users visit
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 4
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 4
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: radar-rebels
+  labels:
+    app.kubernetes.io/name: radar-rebels
+spec:
+  type: ClusterIP
+  # Streamlit sessions use a WebSocket; keep each client on the same pod.
+  sessionAffinity: ClientIP
+  selector:
+    app.kubernetes.io/name: radar-rebels
+  ports:
+    - name: http
+      port: 8501
+      targetPort: http

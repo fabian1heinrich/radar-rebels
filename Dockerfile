@@ -28,6 +28,7 @@ CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
 FROM base AS runtime
 COPY --from=dependencies /app/.venv /app/.venv
 COPY src/ src/
+COPY pipelines/ pipelines/
 COPY .streamlit/config.toml .streamlit/
 USER 10001:10001
 EXPOSE 8501

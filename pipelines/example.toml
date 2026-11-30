@@ -1,0 +1,25 @@
+# Example headless pipeline: python -m radar_rebels.cli run pipelines/example.toml --out out/example
+# All data is SYNTHETIC / UNCLASSIFIED.
+
+[scope]
+eobs = ["EOB-N", "EOB-E"]
+
+[[steps]]
+job = "dedupe"
+
+[[steps]]
+job = "outliers"
+k = 1.5
+
+[[steps]]
+job = "tighten"
+lower = 5
+upper = 95
+
+[[steps]]
+job = "ambiguity"
+
+[spectra]
+enabled = true
+accept = "min_confidence"   # "all" | "none" | "min_confidence"
+min_confidence = 0.75
