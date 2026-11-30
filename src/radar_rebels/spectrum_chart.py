@@ -900,7 +900,9 @@ def intercept_drilldown(
     colour = alt.Color(
         "series:N",
         scale=colour_scale,
-        legend=alt.Legend(title="Mode", orient="right", labelLimit=320),
+        legend=alt.Legend(
+            title="Mode", orient="bottom", direction="vertical", labelLimit=480
+        ),
     )
 
     box_layer = (

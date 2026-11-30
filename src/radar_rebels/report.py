@@ -219,7 +219,7 @@ def _feature_path(feature: Mapping, proj: _Projection, box, tol: float) -> str:
 
 def _window_from_view(view: Mapping[str, float]) -> tuple[float, float, float, float]:
     w, h = APP_MAP_PX
-    lon_span = 360 * w / (256 * 2 ** float(view["zoom"]))
+    lon_span = 360 * w / (threat_map.TILE_SIZE * 2 ** float(view["zoom"]))
     lat = float(view["lat"])
     lat_span = lon_span * h / w * math.cos(math.radians(lat))
     lon = float(view["lon"])

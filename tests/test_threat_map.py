@@ -407,8 +407,8 @@ def test_mini_map_fits_highlight(alt_sites):
     assert min(lons) < view["longitude"] < max(lons)
     # tight pair -> zoomed in further than the whole-country map; the 1.7 deg
     # lat extent plus the rings must still fit 260 px
-    assert 6.0 < view["zoom"] < 8.5
-    span_deg = 360 * 260 / (256 * 2 ** view["zoom"])
+    assert 5.0 < view["zoom"] < 7.5
+    span_deg = 360 * 260 / (512 * 2 ** view["zoom"])
     assert span_deg > (53.0 + 24 / 110.6) - (51.3 - 15 / 110.6)
     by_id = layers(deck)
     assert ids(by_id["mini-highlight"]) == {"s1", "s6"}

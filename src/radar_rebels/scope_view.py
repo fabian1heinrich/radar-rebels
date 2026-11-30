@@ -13,7 +13,7 @@ from radar_rebels.presentation import joined, metric_row, page_heading, panel_ti
 
 MAP_HEIGHT = 560
 MAP_WIDTH_PX = 900  # typical content width, only used to fit the zoom
-MIN_SPAN_DEG = 4.0
+MIN_SPAN_DEG = 2.5
 PADDING = 1.35
 EMITTER_COLUMNS = {
     "emitter_id": "Emitter ID",
@@ -63,8 +63,8 @@ def region_view(region, sites) -> dict[str, float]:
     lat_span = max(lat[1] - lat[0], MIN_SPAN_DEG / 2) * PADDING
     lat_span /= math.cos(math.radians(centre_lat))
     fit = min(
-        math.log2(360 * MAP_WIDTH_PX / (256 * lon_span)),
-        math.log2(360 * MAP_HEIGHT / (256 * lat_span)),
+        math.log2(360 * MAP_WIDTH_PX / (threat_map.TILE_SIZE * lon_span)),
+        math.log2(360 * MAP_HEIGHT / (threat_map.TILE_SIZE * lat_span)),
     )
     zoom = min(max(fit, stored["zoom"] - 0.5), stored["zoom"] + 1.0)
     return {

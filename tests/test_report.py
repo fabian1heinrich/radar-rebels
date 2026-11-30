@@ -178,8 +178,9 @@ def test_map_projection_and_clipping():
     assert cx == pytest.approx(width / 2, abs=1) and cy == pytest.approx(
         height / 2, abs=1
     )
-    # 50 km on a window of ~ (360 * 900 / 256 / 128) deg * 111.32 km * cos(51)
-    km_wide = 360 * 900 / (256 * 2**7) * 111.32 * 0.6293
+    # 50 km on a window of ~ (360 * 900 / 512 / 128) deg * 111.32 km * cos(51);
+    # deck.gl's Web Mercator world is 512 px wide at zoom 0.
+    km_wide = 360 * 900 / (512 * 2**7) * 111.32 * 0.6293
     assert r == pytest.approx(50 / km_wide * width, rel=0.02)
     # every path coordinate stays inside the clipped, padded view
     coords = [

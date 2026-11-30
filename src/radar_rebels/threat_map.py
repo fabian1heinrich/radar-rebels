@@ -25,6 +25,8 @@ import pydeck as pdk
 
 GEO_DIR = Path(__file__).parent / "assets" / "geo"
 DEFAULT_VIEW = {"lat": 51.2, "lon": 10.4, "zoom": 5.3}
+# deck.gl's Web Mercator world is 512 px wide at zoom 0 (not the 256 px of raster tiles).
+TILE_SIZE = 512
 # The bundled geography spans ~30 degrees of longitude; stay inside it.
 MIN_ZOOM = 4.3
 BACKGROUND = [13, 17, 23]
@@ -434,8 +436,8 @@ def fit_view(
     lon_span = max(lon_hi - lon_lo, 0.05)
     lat_span = max(lat_hi - lat_lo, 0.05) / math.cos(math.radians(lat_c))
     zoom = min(
-        math.log2(360 * width_px / (256 * lon_span)),
-        math.log2(360 * height_px / (256 * lat_span)),
+        math.log2(360 * width_px / (TILE_SIZE * lon_span)),
+        math.log2(360 * height_px / (TILE_SIZE * lat_span)),
         max_zoom,
     )
     return {
@@ -493,7 +495,7 @@ def _view_window(
     view: Mapping[str, float], width_px: int, height_px: int, margin: float = 1.0
 ) -> tuple[float, float, float, float]:
     """Approximate (lon_lo, lat_lo, lon_hi, lat_hi) visible at a view, times margin."""
-    lon_span = 360 * width_px / (256 * 2 ** float(view["zoom"])) * margin
+    lon_span = 360 * width_px / (TILE_SIZE * 2 ** float(view["zoom"])) * margin
     lat_span = (
         lon_span * height_px / width_px * math.cos(math.radians(float(view["lat"])))
     )
