@@ -127,7 +127,7 @@ python tools/build_emitter_db.py
 
 ## Offline deployment
 
-The GitHub Actions workflow builds and tests the image, runs the app and the headless pipeline with networking disabled, and for a manual run produces a transferable Linux amd64 image and checksum. All runtime assets are included. See [container instructions](docs/container.md) and the [Kubernetes manifest](deploy/kubernetes.yaml).
+The GitHub Actions workflow builds and tests the image, runs the app and the headless pipeline with networking disabled, and for a manual run produces a transferable Linux amd64 image and checksum. All runtime assets are included. Every push to `main` also publishes a Helm chart to GHCR as an OCI artifact (`oci://ghcr.io/fabian1heinrich/charts/radar-rebels`). See [container and Helm instructions](docs/container.md) and the [chart](charts/radar-rebels).
 
 All map data for all four regions ships in `src/radar_rebels/assets/geo/`. The map uses Natural Earth geography rendered without a tile server, and nothing is fetched at runtime. The Geist typeface ships under the SIL Open Font License. [Map sources](src/radar_rebels/assets/geo/SOURCES.md) · [Font license](src/radar_rebels/static/Geist-OFL.txt)
 

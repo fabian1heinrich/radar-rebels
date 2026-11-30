@@ -1,0 +1,11 @@
+apiVersion: v2
+name: radar-rebels
+description: Offline EW mission data preparation proof of concept (Streamlit). All data is SYNTHETIC / UNCLASSIFIED.
+type: application
+# CI publishes main builds as <version>-main.<run number> and stamps appVersion with the commit SHA,
+# which is also the image tag of the matching offline image bundle.
+version: 0.1.0
+appVersion: "main"
+keywords: [electronic-warfare, streamlit, airgap]
+sources:
+  - https://github.com/fabian1heinrich/radar-rebels

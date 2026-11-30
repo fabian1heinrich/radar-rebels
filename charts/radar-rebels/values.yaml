@@ -1,0 +1,87 @@
+# Image loaded from the offline bundle (docker load gives radar-rebels:<full-git-sha>).
+# Prefix the repository with your internal registry after pushing the image there.
+image:
+  repository: radar-rebels
+  # Defaults to the chart's appVersion, which CI sets to the commit SHA.
+  tag: ""
+  # IfNotPresent for an internal registry; Never for images preloaded on the nodes.
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Streamlit keeps session state in the pod; keep 1 unless sticky sessions are guaranteed.
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Hostname users open in the browser (sets STREAMLIT_BROWSER_SERVER_ADDRESS). Empty: not set.
+serverAddress: ""
+extraEnv: []
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+# Writable scratch space for the read-only root filesystem.
+tmpSizeLimit: 128Mi
+
+service:
+  type: ClusterIP
+  port: 8501
+  # Streamlit uses a WebSocket per session; keep each client on the same pod.
+  sessionAffinity: ClientIP
+
+ingress:
+  enabled: false
+  className: ""
+  # Your controller must allow WebSocket upgrades and long-lived connections.
+  annotations: {}
+  hosts:
+    - host: radar-rebels.example.internal
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 768Mi
+
+livenessProbe:
+  httpGet:
+    path: /_stcore/health
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 4
+readinessProbe:
+  httpGet:
+    path: /_stcore/health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 4
+
+# The CI image is linux/amd64.
+nodeSelector:
+  kubernetes.io/os: linux
+  kubernetes.io/arch: amd64
+tolerations: []
+affinity: {}

@@ -36,14 +36,27 @@ docker run --rm --network none --read-only --tmpfs /tmp --volume "$PWD/out:/out"
   "$image_tag" python -m radar_rebels.cli run pipelines/example.toml --out /out
 ```
 
-## Kubernetes
+## Kubernetes with Helm
 
-[`deploy/kubernetes.yaml`](../deploy/kubernetes.yaml) holds a namespace-agnostic Deployment and ClusterIP Service. It runs the pod as UID and GID `10001` with a read-only root filesystem, no capabilities, the `RuntimeDefault` seccomp profile and a writable `emptyDir` at `/tmp`. Probes use `/_stcore/health` on port `8501`. The Service uses `sessionAffinity: ClientIP` so a session’s WebSocket stays on one pod.
+The Helm chart in [`charts/radar-rebels`](../charts/radar-rebels) deploys the app as a Deployment, a ClusterIP Service and an optional Ingress. It runs the pod as UID and GID `10001` with a read-only root filesystem, no capabilities, the `RuntimeDefault` seccomp profile and a writable `emptyDir` at `/tmp`. Probes use `/_stcore/health`. The Service uses `sessionAffinity: ClientIP` so a session’s WebSocket stays on one pod. `helm test` checks the Service using the app image itself, so no extra image is needed in the airgap.
 
-Import the image into your internal registry or preload it into each eligible node’s container runtime. Replace `REPLACE_WITH_COMMIT_SHA` in the manifest with the exact tag. Keep `imagePullPolicy: IfNotPresent` for an internal registry, or use `Never` for preloaded images. Schedule the pod on Linux amd64 nodes. Set `STREAMLIT_BROWSER_SERVER_ADDRESS` to the internal hostname users visit.
+Every push to `main` publishes the chart to GHCR as an OCI artifact, versioned `<chart version>-main.<run number>`. Its `appVersion`, and therefore its default image tag, is the commit SHA, which matches the image from the same run. A manual workflow run also attaches the packaged chart next to the image bundle.
+
+On a connected host, pull the chart and carry the `.tgz` across together with the image bundle:
 
 ```sh
-kubectl -n <namespace> apply -f deploy/kubernetes.yaml
+helm pull oci://ghcr.io/fabian1heinrich/charts/radar-rebels --version <chart-version>
 ```
+
+In the offline environment, load the image (see above), push it to the internal registry or preload it on the nodes, then install from the file:
+
+```sh
+helm install radar-rebels radar-rebels-<chart-version>.tgz -n <namespace> \
+  --set image.repository=<internal-registry>/radar-rebels \
+  --set serverAddress=<hostname users visit>
+helm test radar-rebels -n <namespace>
+```
+
+Use `--set image.pullPolicy=Never` for images preloaded on the nodes. Enable `ingress.enabled` with your controller’s WebSocket settings to expose the app; see [`values.yaml`](../charts/radar-rebels/values.yaml) for every option. The default `nodeSelector` targets Linux amd64 nodes, which matches the CI image.
 
 To build from the checkout on a connected machine for its native architecture, run `docker build --target runtime -t radar-rebels:local .`. Use `radar-rebels:local` as the tag when launching that image.
