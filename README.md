@@ -2,19 +2,19 @@
 
 An offline Streamlit proof of concept that shows how an aircraft electronic warfare mission data file (MDF) can be prepared by an automated workflow: pick the EOBs for a mission, query the emitters they contain, clean and de-conflict the parameter data, and export the result with a provenance manifest that anyone can replay. All data is synthetic and carries the marking `SYNTHETIC / UNCLASSIFIED`. The app runs fully offline and makes no request to any outside host.
 
-| Feature | Where | What it gives you |
-|---|---|---|
-| Altitude-aware rings | EOB scope | Threat rings at a chosen target altitude: the nominal range cut to the radar horizon, and no ring above a system's engagement ceiling. |
-| Data health | Emitter query | Duplicate records, thin modes, estimated outliers, stale and low-reliability records of the query, as of the dataset date. |
-| Pair drill-down and linked selection | Emitter query | Intercepts of one ambiguous pair against both modes' bounds, with a mini-map of the sites that host either system. Map, chart and tables highlight the same selection. |
-| Stale and reliability job | Prepare & export | Flags old or unreliable records; the duplicate merge keeps the better record. |
-| Plugin jobs | Prepare & export, CLI | Your own jobs appear with their parameters next to the built-in ones. See [Pipeline job plugins](docs/plugins.md). |
-| Analyst overrides | Prepare & export | Edit a prepared bound with a reason; it runs as the final, recorded step. |
-| Config export | Prepare & export | The run as a TOML file that reruns headless. |
-| Run report | Prepare & export | A self-contained, printable HTML report with map, charts and run log. |
-| Replay & verify | Replay & verify, CLI | Rerun a manifest and compare the SHA-256 of the prepared CSV: MATCH or MISMATCH. |
-| Swappable source | `RADAR_REBELS_SOURCE` | Point the app at another backend that meets the [emitter data contract](docs/data-contract.md). |
-| Browser test | CI | Headless Chromium proves that no screen sends a request to another host. See [Browser test](docs/container.md#browser-test-offline-proof). |
+| Feature                              | Where                 | What it gives you                                                                                                                                                      |
+| ------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Altitude-aware rings                 | EOB scope             | Threat rings at a chosen target altitude: the nominal range cut to the radar horizon, and no ring above a system's engagement ceiling.                                 |
+| Data health                          | Emitter query         | Duplicate records, thin modes, estimated outliers, stale and low-reliability records of the query, as of the dataset date.                                             |
+| Pair drill-down and linked selection | Emitter query         | Intercepts of one ambiguous pair against both modes' bounds, with a mini-map of the sites that host either system. Map, chart and tables highlight the same selection. |
+| Stale and reliability job            | Prepare & export      | Flags old or unreliable records; the duplicate merge keeps the better record.                                                                                          |
+| Plugin jobs                          | Prepare & export, CLI | Your own jobs appear with their parameters next to the built-in ones. See [Pipeline job plugins](docs/plugins.md).                                                     |
+| Analyst overrides                    | Prepare & export      | Edit a prepared bound with a reason; it runs as the final, recorded step.                                                                                              |
+| Config export                        | Prepare & export      | The run as a TOML file that reruns headless.                                                                                                                           |
+| Run report                           | Prepare & export      | A self-contained, printable HTML report with map, charts and run log.                                                                                                  |
+| Replay & verify                      | Replay & verify, CLI  | Rerun a manifest and compare the SHA-256 of the prepared CSV: MATCH or MISMATCH.                                                                                       |
+| Swappable source                     | `RADAR_REBELS_SOURCE` | Point the app at another backend that meets the [emitter data contract](docs/data-contract.md).                                                                        |
+| Browser test                         | CI                    | Headless Chromium proves that no screen sends a request to another host. See [Browser test](docs/container.md#browser-test-offline-proof).                             |
 
 ## Run the workflow
 
@@ -162,12 +162,12 @@ The SQLite database `src/radar_rebels/assets/emitters.sqlite` is opened read-onl
 - `sites`: fictional positions on land, one per deployed system, inside the region's area. In the border regions they may lie on either side of the border.
 - `eobs` and `eob_sites`: each region has its own EOBs. Systems, emitters, modes and intercepts are shared, so an EOB in any region queries the same mode catalogue. Some sites belong to two neighbouring EOBs.
 
-| Region | `region_id` | EOBs |
-|---|---|---|
-| Germany | `germany` | EOB-N, EOB-E, EOB-C, EOB-W, EOB-S |
-| Kaliningrad border region | `kaliningrad` | EOB-KG1, EOB-KG2 |
-| Romania | `romania` | EOB-RO1, EOB-RO2 |
-| Baltic–Russian border region | `baltics` | EOB-BA1, EOB-BA2 |
+| Region                       | `region_id`   | EOBs                              |
+| ---------------------------- | ------------- | --------------------------------- |
+| Germany                      | `germany`     | EOB-N, EOB-E, EOB-C, EOB-W, EOB-S |
+| Kaliningrad border region    | `kaliningrad` | EOB-KG1, EOB-KG2                  |
+| Romania                      | `romania`     | EOB-RO1, EOB-RO2                  |
+| Baltic–Russian border region | `baltics`     | EOB-BA1, EOB-BA2                  |
 
 Rebuild it, deterministically, from the repository root:
 

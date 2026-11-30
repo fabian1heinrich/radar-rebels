@@ -57,7 +57,21 @@ CREATE TABLE modes (
     erp_dbw REAL NOT NULL CHECK (erp_dbw > 0),
     scan TEXT NOT NULL,
     last_observed TEXT NOT NULL
-        CHECK (date(last_observed) IS NOT NULL AND date(last_observed) = last_observed),
+        -- Calendar check without date(): older SQLite builds (e.g. Debian's 3.40)
+        -- return '2026-02-30' unchanged instead of normalising it.
+        CHECK (
+            last_observed GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+            AND CAST(substr(last_observed, 6, 2) AS INTEGER) BETWEEN 1 AND 12
+            AND CAST(substr(last_observed, 9, 2) AS INTEGER) BETWEEN 1 AND
+                CASE CAST(substr(last_observed, 6, 2) AS INTEGER)
+                    WHEN 2 THEN CASE
+                        WHEN CAST(substr(last_observed, 1, 4) AS INTEGER) % 400 = 0 THEN 29
+                        WHEN CAST(substr(last_observed, 1, 4) AS INTEGER) % 100 = 0 THEN 28
+                        WHEN CAST(substr(last_observed, 1, 4) AS INTEGER) % 4 = 0 THEN 29
+                        ELSE 28 END
+                    WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30 WHEN 11 THEN 30
+                    ELSE 31 END
+        ),
     source_reliability TEXT NOT NULL CHECK (source_reliability GLOB '[A-F][1-6]'),
     CHECK (rf_min_mhz < rf_max_mhz),
     CHECK (pw_min_us < pw_max_us),

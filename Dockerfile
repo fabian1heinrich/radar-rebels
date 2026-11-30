@@ -25,6 +25,8 @@ COPY tests/ tests/
 # The database test rebuilds emitters.sqlite from its generator; the CLI test reads the example config.
 COPY tools/build_emitter_db.py tools/
 COPY pipelines/ pipelines/
+# The registry tests load the example job plugin.
+COPY examples/ examples/
 USER 10001:10001
 CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
 

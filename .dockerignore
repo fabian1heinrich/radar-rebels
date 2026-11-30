@@ -10,6 +10,8 @@
 !tests_e2e/**
 !pipelines/
 !pipelines/**
+!examples/
+!examples/**
 !tools/
 !tools/build_emitter_db.py
 !.streamlit/
