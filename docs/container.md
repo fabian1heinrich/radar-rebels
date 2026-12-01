@@ -48,7 +48,7 @@ docker run --rm --network none "$image_tag" python -m radar_rebels.cli jobs
 
 The Helm chart in [`charts/radar-rebels`](../charts/radar-rebels) deploys the app as a Deployment, a ClusterIP Service and an optional Ingress. It runs the pod as UID and GID `10001` with a read-only root filesystem, no capabilities, the `RuntimeDefault` seccomp profile and a writable `emptyDir` at `/tmp`. Probes use `/_stcore/health`. The Service uses `sessionAffinity: ClientIP` so a session’s WebSocket stays on one pod. `helm test` checks the Service using the app image itself, so no extra image is needed in the airgap.
 
-Every push to `main` publishes the chart to GHCR as an OCI artifact, versioned `<chart version>-main.<run number>`. Its `appVersion`, and therefore its default image tag, is the commit SHA, which matches the image from the same run. A manual workflow run also attaches the packaged chart next to the image bundle.
+Every push to `main` publishes the Linux amd64 runtime image to GHCR as `ghcr.io/fabian1heinrich/radar-rebels:<full-git-sha>`, then the chart as an OCI artifact, versioned `<chart version>-main.<run number>`. The chart's `appVersion`, and therefore its default image tag, is the commit SHA, which matches the image from the same run. Pin both by digest when mirroring them into an internal registry. A manual workflow run also attaches the packaged chart next to the image bundle.
 
 On a connected host, pull the chart and carry the `.tgz` across together with the image bundle:
 
